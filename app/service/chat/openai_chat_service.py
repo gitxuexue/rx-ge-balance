@@ -7,6 +7,7 @@ import time
 from copy import deepcopy
 from typing import Any, AsyncGenerator, Dict, List, Optional, Union
 
+from app.handler.error_handler import safe_failure
 from app.config.config import settings
 from app.core.constants import GEMINI_2_FLASH_EXP_SAFETY_SETTINGS
 from app.database.services import (
@@ -338,8 +339,9 @@ class OpenAIChatService:
 
         except Exception as e:
             is_success = False
-            status_code = e.args[0]
-            error_log_msg = e.args[1]
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
             logger.error(f"API call failed for model {model}: {error_log_msg}")
 
             # 特别记录 max_tokens 相关的错误
@@ -362,7 +364,7 @@ class OpenAIChatService:
                 request_msg=payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
                 request_datetime=request_datetime,
             )
-            raise e
+            raise failure from None
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
@@ -495,102 +497,74 @@ class OpenAIChatService:
         self, model: str, payload: Dict[str, Any], api_key: str
     ) -> AsyncGenerator[str, None]:
         """处理流式聊天完成，添加重试逻辑和假流式支持"""
-        retries = 0
-        max_retries = settings.MAX_RETRIES
         is_success = False
         status_code = None
         final_api_key = api_key
 
-        while retries < max_retries:
-            start_time = time.perf_counter()
-            request_datetime = datetime.datetime.now()
-            current_attempt_key = final_api_key
+        start_time = time.perf_counter()
+        request_datetime = datetime.datetime.now()
+        current_attempt_key = final_api_key
 
-            try:
-                stream_generator = None
-                if settings.FAKE_STREAM_ENABLED:
-                    logger.info(
-                        f"Using fake stream logic for model: {model}, Attempt: {retries + 1}"
-                    )
-                    stream_generator = self._fake_stream_logic_impl(
-                        model, payload, current_attempt_key
-                    )
-                else:
-                    logger.info(
-                        f"Using real stream logic for model: {model}, Attempt: {retries + 1}"
-                    )
-                    stream_generator = self._real_stream_logic_impl(
-                        model, payload, current_attempt_key
-                    )
-
-                async for chunk_data in stream_generator:
-                    yield chunk_data
-
-                yield "data: [DONE]\n\n"
+        try:
+            stream_generator = None
+            if settings.FAKE_STREAM_ENABLED:
                 logger.info(
-                    f"Streaming completed successfully for model: {model}, FakeStream: {settings.FAKE_STREAM_ENABLED}, Attempt: {retries + 1}"
+                    f"Using fake stream logic for model: {model}"
                 )
-                is_success = True
-                status_code = 200
-                break
-
-            except Exception as e:
-                retries += 1
-                is_success = False
-                status_code = e.args[0]
-                error_log_msg = e.args[1]
-                logger.warning(
-                    f"Streaming API call failed with error: {error_log_msg}. Attempt {retries} of {max_retries} with key {current_attempt_key}"
+                stream_generator = self._fake_stream_logic_impl(
+                    model, payload, current_attempt_key
+                )
+            else:
+                logger.info(
+                    f"Using real stream logic for model: {model}"
+                )
+                stream_generator = self._real_stream_logic_impl(
+                    model, payload, current_attempt_key
                 )
 
-                await add_error_log(
-                    gemini_key=current_attempt_key,
-                    model_name=model,
-                    error_type="openai-chat-stream",
-                    error_log=error_log_msg,
-                    error_code=status_code,
-                    request_msg=(
-                        payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None
-                    ),
-                    request_datetime=request_datetime,
-                )
+            async for chunk_data in stream_generator:
+                yield chunk_data
 
-                if self.key_manager:
-                    new_api_key = await self.key_manager.handle_api_failure(
-                        current_attempt_key, retries
-                    )
-                    if new_api_key and new_api_key != current_attempt_key:
-                        final_api_key = new_api_key
-                        logger.info(
-                            f"Switched to new API key for next attempt: {final_api_key}"
-                        )
-                    elif not new_api_key:
-                        logger.error(
-                            f"No valid API key available after {retries} retries, ceasing attempts for this request."
-                        )
-                        raise
-                else:
-                    logger.error(
-                        "KeyManager not available, cannot switch API key. Ceasing attempts for this request."
-                    )
-                    break
+            yield "data: [DONE]\n\n"
+            logger.info(
+                f"Streaming completed successfully for model: {model}, FakeStream: {settings.FAKE_STREAM_ENABLED}"
+            )
+            is_success = True
+            status_code = 200
 
-                if retries >= max_retries:
-                    logger.error(
-                        f"Max retries ({max_retries}) reached for streaming model {model}."
-                    )
-                    raise
-            finally:
-                end_time = time.perf_counter()
-                latency_ms = int((end_time - start_time) * 1000)
-                await add_request_log(
-                    model_name=model,
-                    api_key=current_attempt_key,
-                    is_success=is_success,
-                    status_code=status_code,
-                    latency_ms=latency_ms,
-                    request_time=request_datetime,
-                )
+        except Exception as e:
+            is_success = False
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
+            logger.warning(
+                f"Streaming API call failed with error: {error_log_msg} "
+            )
+
+            await add_error_log(
+                gemini_key=current_attempt_key,
+                model_name=model,
+                error_type="openai-chat-stream",
+                error_log=error_log_msg,
+                error_code=status_code,
+                request_msg=(
+                    payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None
+                ),
+                request_datetime=request_datetime,
+            )
+
+            raise failure from None
+        finally:
+            end_time = time.perf_counter()
+            latency_ms = int((end_time - start_time) * 1000)
+            await add_request_log(
+                model_name=model,
+                api_key=current_attempt_key,
+                is_success=is_success,
+                status_code=status_code,
+                latency_ms=latency_ms,
+                request_time=request_datetime,
+            )
 
     async def create_image_chat_completion(
         self, request: ChatRequest, api_key: str
@@ -650,8 +624,9 @@ class OpenAIChatService:
             yield "data: [DONE]\n\n"
         except Exception as e:
             is_success = False
-            status_code = e.args[0]
-            error_log_msg = e.args[1]
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
             logger.error(error_log_msg)
             await add_error_log(
                 gemini_key=api_key,
@@ -704,8 +679,9 @@ class OpenAIChatService:
             return result
         except Exception as e:
             is_success = False
-            status_code = e.args[0]
-            error_log_msg = e.args[1]
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
             logger.error(error_log_msg)
             await add_error_log(
                 gemini_key=api_key,
