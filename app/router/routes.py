@@ -3,7 +3,7 @@
 """
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config.config import settings
@@ -197,9 +197,19 @@ def setup_health_routes(app: FastAPI) -> None:
 
     @app.get("/health")
     async def health_check(request: Request):
-        """健康检查端点"""
-        logger.info("Health check endpoint called")
-        return {"status": "healthy"}
+        """Readiness: reports initialization, not provider availability."""
+        ready = bool(getattr(request.app.state, "ready", False))
+        body = {
+            "status": "healthy" if ready else "not_ready",
+            "ready": ready,
+            "scheduler": getattr(request.app.state, "scheduler_status", "not_started"),
+        }
+        return JSONResponse(content=body, status_code=200 if ready else 503)
+
+    @app.get("/health/live")
+    async def liveness_check():
+        """Process liveness only; never contacts providers."""
+        return {"status": "alive"}
 
 
 def setup_api_stats_routes(app: FastAPI) -> None:
