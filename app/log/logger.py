@@ -42,6 +42,11 @@ class AccessLogFormatter(logging.Formatter):
     Custom access log formatter that redacts API keys in URLs
     """
 
+    # Secrets in arbitrary query values cannot be recognized by key prefix.
+    QUERY_PATTERN = re.compile(r'\?[^\s"\']*')
+    BEARER_PATTERN = re.compile(r'(?i)\bBearer\s+[^\s"\',;]+')
+    USERINFO_PATTERN = re.compile(r'(?i)(https?://)[^/\s@]+@')
+
     # API key patterns to match in URLs
     API_KEY_PATTERNS = [
         r"\bAIza[0-9A-Za-z_-]{35}",  # Google API keys (like Gemini)
@@ -67,13 +72,12 @@ class AccessLogFormatter(logging.Formatter):
         Replace API keys in log message with redacted versions
         """
         try:
+            # Access logs need the request path and status, not query contents.
+            message = self.QUERY_PATTERN.sub("?[redacted]", message)
+            message = self.BEARER_PATTERN.sub("Bearer [redacted]", message)
+            message = self.USERINFO_PATTERN.sub(r"\1[redacted]@", message)
             for pattern in self.compiled_patterns:
-
-                def replace_key(match):
-                    key = match.group(0)
-                    return redact_key_for_logging(key)
-
-                message = pattern.sub(replace_key, message)
+                message = pattern.sub("[redacted]", message)
 
             return message
         except Exception as e:
@@ -81,7 +85,7 @@ class AccessLogFormatter(logging.Formatter):
             import logging
 
             logger = logging.getLogger(__name__)
-            logger.error(f"Error redacting API keys in access log: {e}")
+            logger.error("Error redacting API keys in access log")
             return "[LOG_REDACTION_ERROR]"
 
 
@@ -329,6 +333,11 @@ def setup_access_logging():
     - Automatically called in main.py when running with uvicorn
     - For production deployment with gunicorn, ensure this is called in startup
     """
+    # HTTPX INFO may print a full provider URL including an API query credential.
+    # Keep warnings/errors available but do not emit routine full request URLs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
     # Get the uvicorn access logger
     access_logger = logging.getLogger("uvicorn.access")
 
