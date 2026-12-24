@@ -29,7 +29,7 @@ else:
 
 # 创建数据库引擎
 # pool_pre_ping=True: 在从连接池获取连接前执行简单的 "ping" 测试，确保连接有效
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, hide_parameters=True)
 
 # 创建元数据对象
 metadata = MetaData()
@@ -56,7 +56,7 @@ async def connect_to_db():
         await database.connect()
         logger.info(f"Connected to {settings.DATABASE_TYPE}")
     except Exception as e:
-        logger.error(f"Failed to connect to database: {str(e)}")
+        logger.error("Failed to connect to database")
         raise
 
 
@@ -68,4 +68,4 @@ async def disconnect_from_db():
         await database.disconnect()
         logger.info(f"Disconnected from {settings.DATABASE_TYPE}")
     except Exception as e:
-        logger.error(f"Failed to disconnect from database: {str(e)}")
+        logger.error("Failed to disconnect from database")

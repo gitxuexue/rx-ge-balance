@@ -817,13 +817,13 @@ endblock %} {% block head_extra_styles %}
           <input
             type="text"
             id="keySearch"
-            placeholder="搜索密钥 (部分)"
+            placeholder="完整凭据编号"
             class="px-3 py-1 rounded-lg form-input-themed"
           />
           <input
             type="text"
             id="errorSearch"
-            placeholder="搜索错误类型/日志"
+            placeholder="搜索错误类型"
             class="px-3 py-1 rounded-lg form-input-themed"
           />
           <input
@@ -911,7 +911,7 @@ endblock %} {% block head_extra_styles %}
               >
                 ID <i class="fas fa-sort ml-1"></i>
               </th>
-              <th class="px-5 py-3 font-semibold text-gray-700">Gemini密钥</th>
+              <th class="px-5 py-3 font-semibold text-gray-700">凭据编号</th>
               <th class="px-5 py-3 font-semibold text-gray-700">错误类型</th>
               <th class="px-5 py-3 font-semibold text-gray-700">错误码</th>
               <th class="px-5 py-3 font-semibold text-gray-700">模型名称</th>
@@ -1046,7 +1046,7 @@ endblock %} {% block head_extra_styles %}
           style="background-color: #f8fafc"
         >
           <h6 class="text-sm font-semibold text-blue-600 mb-1">
-            Gemini密钥:
+            凭据编号:
           </h6>
           <pre
             id="modalGeminiKey"
@@ -1057,7 +1057,7 @@ endblock %} {% block head_extra_styles %}
             class="copy-btn absolute top-2 right-2 hover:bg-gray-200 text-gray-600 p-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity"
             style="background-color: #e2e8f0"
             data-target="modalGeminiKey"
-            title="复制密钥"
+            title="复制编号"
           >
             <i class="far fa-copy"></i>
           </button>
@@ -1083,7 +1083,7 @@ endblock %} {% block head_extra_styles %}
           class="p-4 rounded-lg relative group"
           style="background-color: #f8fafc"
         >
-          <h6 class="text-sm font-semibold text-blue-600 mb-1">错误日志:</h6>
+          <h6 class="text-sm font-semibold text-blue-600 mb-1">错误摘要:</h6>
           <pre
             id="modalErrorLog"
             class="font-mono text-sm p-3 rounded overflow-x-auto whitespace-pre-wrap"
@@ -1094,26 +1094,6 @@ endblock %} {% block head_extra_styles %}
             style="background-color: #e2e8f0"
             data-target="modalErrorLog"
             title="复制错误日志"
-          >
-            <i class="far fa-copy"></i>
-          </button>
-        </div>
-
-        <div
-          class="p-4 rounded-lg relative group"
-          style="background-color: #f8fafc"
-        >
-          <h6 class="text-sm font-semibold text-blue-600 mb-1">请求消息:</h6>
-          <pre
-            id="modalRequestMsg"
-            class="font-mono text-sm p-3 rounded overflow-x-auto whitespace-pre-wrap"
-            style="background-color: #f1f5f9; color: #374151"
-          ></pre>
-          <button
-            class="copy-btn absolute top-2 right-2 hover:bg-gray-200 text-gray-600 p-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity"
-            style="background-color: #e2e8f0"
-            data-target="modalRequestMsg"
-            title="复制请求消息"
           >
             <i class="far fa-copy"></i>
           </button>

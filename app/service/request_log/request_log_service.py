@@ -44,7 +44,4 @@ async def delete_old_request_logs_task():
         )
 
     except Exception as e:
-        logger.error(
-            f"An error occurred during the scheduled request log deletion: {str(e)}",
-            exc_info=True,
-        )
+        logger.error("Database or log operation failed")

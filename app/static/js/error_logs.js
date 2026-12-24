@@ -32,7 +32,7 @@ async function fetchAPI(url, options = {}) {
       }
       // If response is ok but not JSON, maybe return raw text or handle differently
       // For now, let's assume successful non-JSON is not expected or handled later
-      console.warn("Response was not JSON for URL:", url);
+      console.warn("Expected JSON response");
       return await response.text(); // Or handle as needed
     }
 
@@ -50,10 +50,7 @@ async function fetchAPI(url, options = {}) {
     console.error(
       "API Call Failed:",
       error.message,
-      "URL:",
-      url,
-      "Options:",
-      options
+      "Request failed"
     );
     // Re-throw the error so the calling function knows the operation failed
     throw error;
@@ -516,7 +513,7 @@ function updateSelectedState() {
     copySelectedKeysBtn.disabled = selectedCount === 0;
 
     // 可选：根据选中项数量更新按钮标题属性
-    copySelectedKeysBtn.setAttribute("title", `复制${selectedCount}项选中密钥`);
+    copySelectedKeysBtn.setAttribute("title", `复制${selectedCount}项选中凭据编号`);
   }
   // 新增：更新批量删除按钮的禁用状态
   if (deleteSelectedBtn) {
@@ -556,7 +553,7 @@ function handleCopySelectedKeys() {
     const textToCopy = keysToCopy.join("\n"); // 每行一个密钥
     _performCopy(textToCopy, copySelectedKeysBtn); // 使用新的辅助函数
   } else {
-    showNotification("没有选中的密钥可复制", "warning");
+    showNotification("没有选中的凭据编号可复制", "warning");
   }
 }
 
@@ -702,6 +699,9 @@ async function loadErrorLogs() {
 
     // 添加搜索参数
     if (errorLogState.search.key) {
+      if (!/^rx-key-v1:[0-9a-f]{64}$/.test(errorLogState.search.key)) {
+        throw new Error("请输入完整凭据编号（rx-key-v1:…）");
+      }
       apiUrl += `&key_search=${encodeURIComponent(errorLogState.search.key)}`;
     }
     if (errorLogState.search.error) {
@@ -790,7 +790,7 @@ function _createLogRowHtml(log, sequentialId) {
         <td class="text-gray-700">${sequentialId}</td>
         <td class="relative group text-gray-700" title="${fullKey}">
             ${maskedKey}
-            <button class="copy-btn absolute top-1/2 right-2 transform -translate-y-1/2 bg-gray-200 hover:bg-gray-300 text-gray-600 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity text-xs" data-copy-text="${fullKey}" title="复制完整密钥">
+            <button class="copy-btn absolute top-1/2 right-2 transform -translate-y-1/2 bg-gray-200 hover:bg-gray-300 text-gray-600 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity text-xs" data-copy-text="${fullKey}" title="复制凭据编号">
                 <i class="far fa-copy"></i>
             </button>
         </td>
@@ -869,7 +869,6 @@ async function showLogDetails(logId) {
   document.getElementById("modalGeminiKey").textContent = "加载中...";
   document.getElementById("modalErrorType").textContent = "加载中...";
   document.getElementById("modalErrorLog").textContent = "加载中...";
-  document.getElementById("modalRequestMsg").textContent = "加载中...";
   document.getElementById("modalModelName").textContent = "加载中...";
   document.getElementById("modalRequestTime").textContent = "加载中...";
 
@@ -905,36 +904,6 @@ async function showLogDetails(logId) {
       console.error("Error formatting date:", e);
     }
 
-    // Format request message (handle potential JSON)
-    let formattedRequestMsg = "无";
-    if (logDetails.request_msg) {
-      try {
-        if (
-          typeof logDetails.request_msg === "object" &&
-          logDetails.request_msg !== null
-        ) {
-          formattedRequestMsg = JSON.stringify(logDetails.request_msg, null, 2);
-        } else if (typeof logDetails.request_msg === "string") {
-          // Try parsing if it looks like JSON, otherwise display as string
-          const trimmedMsg = logDetails.request_msg.trim();
-          if (trimmedMsg.startsWith("{") || trimmedMsg.startsWith("[")) {
-            formattedRequestMsg = JSON.stringify(
-              JSON.parse(logDetails.request_msg),
-              null,
-              2
-            );
-          } else {
-            formattedRequestMsg = logDetails.request_msg;
-          }
-        } else {
-          formattedRequestMsg = String(logDetails.request_msg);
-        }
-      } catch (e) {
-        formattedRequestMsg = String(logDetails.request_msg); // Fallback
-        console.warn("Could not parse request_msg as JSON:", e);
-      }
-    }
-
     // Populate modal content with fetched details
     document.getElementById("modalGeminiKey").textContent =
       logDetails.gemini_key || "无";
@@ -942,8 +911,6 @@ async function showLogDetails(logId) {
       logDetails.error_type || "未知";
     document.getElementById("modalErrorLog").textContent =
       logDetails.error_log || "无"; // Full error log
-    document.getElementById("modalRequestMsg").textContent =
-      formattedRequestMsg; // Full request message
     document.getElementById("modalModelName").textContent =
       logDetails.model_name || "未知";
     document.getElementById("modalRequestTime").textContent = formattedTime;
@@ -958,7 +925,6 @@ async function showLogDetails(logId) {
     document.getElementById(
       "modalErrorLog"
     ).textContent = `加载失败: ${error.message}`;
-    document.getElementById("modalRequestMsg").textContent = "错误";
     document.getElementById("modalModelName").textContent = "错误";
     document.getElementById("modalRequestTime").textContent = "错误";
     // Optionally show a notification

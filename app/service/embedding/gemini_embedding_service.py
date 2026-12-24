@@ -80,7 +80,6 @@ class GeminiEmbeddingService:
                 error_type="gemini-embed-single",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
                 request_datetime=request_datetime,
             )
             raise failure from None
@@ -127,7 +126,6 @@ class GeminiEmbeddingService:
                 error_type="gemini-embed-batch",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
                 request_datetime=request_datetime,
             )
             raise failure from None

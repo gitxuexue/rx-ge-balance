@@ -22,7 +22,7 @@ class Settings(Base):
     updated_at = Column(DateTime, default=datetime.datetime.now, onupdate=datetime.datetime.now, comment="更新时间")
     
     def __repr__(self):
-        return f"<Settings(key='{self.key}', value='{self.value}')>"
+        return f"<Settings(id={self.id})>"
 
 
 class ErrorLog(Base):
@@ -32,16 +32,16 @@ class ErrorLog(Base):
     __tablename__ = "t_error_logs"
     
     id = Column(Integer, primary_key=True, autoincrement=True)
-    gemini_key = Column(String(100), nullable=True, comment="Gemini API密钥")
+    gemini_key = Column(String(100), nullable=True, comment="供应商凭据指纹（旧记录可能为完整密钥）")
     model_name = Column(String(100), nullable=True, comment="模型名称")
     error_type = Column(String(50), nullable=True, comment="错误类型")
     error_log = Column(Text, nullable=True, comment="错误日志")
     error_code = Column(Integer, nullable=True, comment="错误代码")
-    request_msg = Column(JSON, nullable=True, comment="请求消息")
+    request_msg = Column(JSON, nullable=True, comment="历史请求消息（新记录不保留）")
     request_time = Column(DateTime, default=datetime.datetime.now, comment="请求时间")
     
     def __repr__(self):
-        return f"<ErrorLog(id='{self.id}', gemini_key='{self.gemini_key}')>"
+        return f"<ErrorLog(id={self.id})>"
 
 
 class RequestLog(Base):
@@ -54,13 +54,13 @@ class RequestLog(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     request_time = Column(DateTime, default=datetime.datetime.now, comment="请求时间")
     model_name = Column(String(100), nullable=True, comment="模型名称")
-    api_key = Column(String(100), nullable=True, comment="使用的API密钥")
+    api_key = Column(String(100), nullable=True, comment="供应商凭据指纹（旧记录可能为完整密钥）")
     is_success = Column(Boolean, nullable=False, comment="请求是否成功")
     status_code = Column(Integer, nullable=True, comment="API响应状态码")
     latency_ms = Column(Integer, nullable=True, comment="请求耗时(毫秒)")
 
     def __repr__(self):
-        return f"<RequestLog(id='{self.id}', key='{self.api_key[:4]}...', success='{self.is_success}')>"
+        return f"<RequestLog(id={self.id}, success={self.is_success})>"
 
 
 class FileState(enum.Enum):
@@ -103,7 +103,7 @@ class FileRecord(Base):
     upload_completed = Column(DateTime, nullable=True, comment="上传完成时间")
     
     def __repr__(self):
-        return f"<FileRecord(name='{self.name}', state='{self.state.value if self.state else 'None'}', api_key='{self.api_key[:8]}...')>"
+        return f"<FileRecord(id={self.id})>"
     
     def to_dict(self):
         """转换为字典格式，用于 API 响应"""

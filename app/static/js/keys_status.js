@@ -199,11 +199,8 @@ function copySelectedKeys(type) {
 
   copyToClipboard(keysText)
     .then(() => {
-      showNotification(
-        `已成功复制 ${selectedKeys.length} 个选中的${
-          type === "valid" ? "有效" : "无效"
-        }密钥`
-      );
+      showNotification(type === "attention" ? `已复制 ${selectedKeys.length} 个凭据编号` :
+        `已成功复制 ${selectedKeys.length} 个选中的密钥`);
     })
     .catch((err) => {
       console.error("无法复制文本: ", err);
@@ -215,7 +212,7 @@ function copySelectedKeys(type) {
 function copyKey(key) {
   copyToClipboard(key)
     .then(() => {
-      showNotification(`已成功复制密钥`);
+      showNotification(key.startsWith("rx-key-v1:") ? "已复制凭据编号" : "已复制密钥");
     })
     .catch((err) => {
       console.error("无法复制文本: ", err);
@@ -1587,7 +1584,7 @@ async function fetchAndRenderAttentionKeys(statusCode = 429, limit = 10) {
         <div class="flex items-center gap-2">
           <button class="px-2 py-1 text-xs rounded bg-success-600 hover:bg-success-700 text-white" title="验证此Key">验证</button>
           <button class="px-2 py-1 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white" title="查看24小时详情">详情</button>
-          <button class="px-2 py-1 text-xs rounded bg-blue-500 hover:bg-blue-600 text-white" title="复制Key">复制</button>
+          <button class="px-2 py-1 text-xs rounded bg-blue-500 hover:bg-blue-600 text-white" title="复制凭据编号">编号</button>
           <button class="px-2 py-1 text-xs rounded bg-red-800 hover:bg-red-900 text-white" title="删除此Key">删除</button>
         </div>`;
       const [verifyBtn, detailBtn, copyBtn, deleteBtn] = li.querySelectorAll('button');
@@ -1745,8 +1742,9 @@ async function executeSingleKeyDelete(key, button) {
   button.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>删除中';
 
   try {
-    const response = await fetchAPI(`/api/config/keys/${key}`, {
-      method: "DELETE",
+    const response = await fetchAPI("/api/config/keys/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
     });
 
     if (response.success) {
@@ -1962,7 +1960,7 @@ async function fetchAndShowErrorDetail(logId) {
     container.className = 'space-y-3 text-sm';
     const basic = document.createElement('div');
     basic.innerHTML = `
-      <div><span class="font-semibold">Key:</span> ${detail.gemini_key ? detail.gemini_key.substring(0,4)+'...'+detail.gemini_key.slice(-4) : 'N/A'}</div>
+      <div><span class="font-semibold">凭据编号:</span> ${detail.gemini_key ? detail.gemini_key.substring(0,4)+'...'+detail.gemini_key.slice(-4) : 'N/A'}</div>
       <div><span class="font-semibold">模型:</span> ${detail.model_name || 'N/A'}</div>
       <div><span class="font-semibold">时间:</span> ${detail.request_time ? new Date(detail.request_time).toLocaleString() : 'N/A'}</div>
       <div><span class="font-semibold">错误类型:</span> ${detail.error_type || 'N/A'}</div>
@@ -1970,12 +1968,9 @@ async function fetchAndShowErrorDetail(logId) {
     const codeBlock = document.createElement('pre');
     codeBlock.className = 'bg-red-50 border border-red-200 rounded p-3 whitespace-pre-wrap break-words text-red-700';
     codeBlock.textContent = detail.error_log || '无错误日志内容';
-    const reqBlock = document.createElement('pre');
-    reqBlock.className = 'bg-gray-50 border border-gray-200 rounded p-3 whitespace-pre-wrap break-words';
-    reqBlock.textContent = detail.request_msg || '';
     container.appendChild(basic);
     container.appendChild(codeBlock);
-    if (detail.request_msg) container.appendChild(reqBlock);
+
     showResultModal(false, container, false);
   } catch (e) {
     showResultModal(false, `加载日志详情失败: ${e.message}`, false);
@@ -1985,7 +1980,7 @@ async function fetchAndShowErrorDetail(logId) {
 // 新增：根据 key / 状态码 / 时间窗口(±100秒) 查询并显示错误日志详情
 async function fetchAndShowErrorDetailByInfo(geminiKey, statusCode, timestampISO) {
   try {
-    if (!geminiKey || !timestampISO) {
+    if (!/^rx-key-v1:[0-9a-f]{64}$/.test(geminiKey || '') || !timestampISO) {
       showResultModal(false, '缺少必要参数，无法查询错误详情', false);
       return;
     }
@@ -2005,7 +2000,7 @@ async function fetchAndShowErrorDetailByInfo(geminiKey, statusCode, timestampISO
     container.className = 'space-y-3 text-sm';
     const basic = document.createElement('div');
     basic.innerHTML = `
-      <div><span class="font-semibold">Key:</span> ${detail.gemini_key ? detail.gemini_key.substring(0,4)+'...'+detail.gemini_key.slice(-4) : 'N/A'}</div>
+      <div><span class="font-semibold">凭据编号:</span> ${detail.gemini_key ? detail.gemini_key.substring(0,4)+'...'+detail.gemini_key.slice(-4) : 'N/A'}</div>
       <div><span class="font-semibold">模型:</span> ${detail.model_name || 'N/A'}</div>
       <div><span class="font-semibold">时间:</span> ${detail.request_time ? new Date(detail.request_time).toLocaleString() : 'N/A'}</div>
       <div><span class="font-semibold">错误码:</span> ${detail.error_code ?? 'N/A'}</div>
@@ -2014,12 +2009,9 @@ async function fetchAndShowErrorDetailByInfo(geminiKey, statusCode, timestampISO
     const codeBlock = document.createElement('pre');
     codeBlock.className = 'bg-red-50 border border-red-200 rounded p-3 whitespace-pre-wrap break-words text-red-700';
     codeBlock.textContent = detail.error_log || '无错误日志内容';
-    const reqBlock = document.createElement('pre');
-    reqBlock.className = 'bg-gray-50 border border-gray-200 rounded p-3 whitespace-pre-wrap break-words';
-    reqBlock.textContent = detail.request_msg || '';
     container.appendChild(basic);
     container.appendChild(codeBlock);
-    if (detail.request_msg) container.appendChild(reqBlock);
+
     showResultModal(false, container, false);
   } catch (e) {
     showResultModal(false, `加载日志详情失败: ${e.message}`, false);
@@ -2097,7 +2089,7 @@ function renderApiCallDetails(
             <thead class="bg-gray-50 dark:bg-gray-700/50">
                 <tr>
                     <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">时间</th>
-                    <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">密钥 (部分)</th>
+                    <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">凭据编号</th>
                     <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">模型</th>
                     <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">状态码</th>
                     <th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">耗时(ms)</th>
@@ -2244,7 +2236,10 @@ window.showKeyUsageDetails = async function (key) {
   }
   async function renderForPeriod(period) {
     try {
-      const details = await fetchAPI(`/api/stats/key-details?key=${encodeURIComponent(key)}&period=${period}`);
+      const details = await fetchAPI("/api/stats/key-details", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, period }),
+      });
       const { labels, successData, failureData } = bucketizeKeyDetails(period, details || []);
       const canvas = document.getElementById('keyUsageChart');
       if (canvas && typeof Chart !== 'undefined') {

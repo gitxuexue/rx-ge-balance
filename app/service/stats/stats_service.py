@@ -6,6 +6,8 @@ from typing import Union
 from sqlalchemy import and_, case, func, or_, select
 
 from app.database.connection import database
+from app.config.config import settings
+from app.core.log_privacy import (configured_provider_keys, credential_ref, lookup_aliases, safe_latency, safe_model, safe_status, stored_ref)
 from app.database.models import RequestLog
 from app.log.logger import get_stats_logger
 
@@ -25,6 +27,7 @@ class StatsService:
                     case(
                         (
                             and_(
+                                RequestLog.is_success.is_(True),
                                 RequestLog.status_code >= 200,
                                 RequestLog.status_code < 300,
                             ),
@@ -37,12 +40,13 @@ class StatsService:
                     case(
                         (
                             or_(
+                                RequestLog.is_success.is_(False),
                                 RequestLog.status_code < 200,
                                 RequestLog.status_code >= 300,
                             ),
                             1,
                         ),
-                        (RequestLog.status_code is None, 1),
+                        (RequestLog.status_code.is_(None), 1),
                         else_=0,
                     )
                 ).label("failure"),
@@ -56,8 +60,8 @@ class StatsService:
                 }
             return {"total": 0, "success": 0, "failure": 0}
         except Exception as e:
-            logger.error(f"Failed to get calls in last {seconds} seconds: {e}")
-            return {"total": 0, "success": 0, "failure": 0}
+            logger.error("Statistics query failed")
+            raise
 
     async def get_calls_in_last_minutes(self, minutes: int) -> dict[str, int]:
         """获取过去 N 分钟内的调用次数 (总数、成功、失败)"""
@@ -80,6 +84,7 @@ class StatsService:
                     case(
                         (
                             and_(
+                                RequestLog.is_success.is_(True),
                                 RequestLog.status_code >= 200,
                                 RequestLog.status_code < 300,
                             ),
@@ -92,12 +97,13 @@ class StatsService:
                     case(
                         (
                             or_(
+                                RequestLog.is_success.is_(False),
                                 RequestLog.status_code < 200,
                                 RequestLog.status_code >= 300,
                             ),
                             1,
                         ),
-                        (RequestLog.status_code is None, 1),
+                        (RequestLog.status_code.is_(None), 1),
                         else_=0,
                     )
                 ).label("failure"),
@@ -111,8 +117,8 @@ class StatsService:
                 }
             return {"total": 0, "success": 0, "failure": 0}
         except Exception as e:
-            logger.error(f"Failed to get calls in current month: {e}")
-            return {"total": 0, "success": 0, "failure": 0}
+            logger.error("Statistics query failed")
+            raise
 
     async def get_api_usage_stats(self) -> dict:
         """获取所有需要的 API 使用统计数据 (总数、成功、失败)"""
@@ -129,14 +135,8 @@ class StatsService:
                 "calls_month": stats_month,
             }
         except Exception as e:
-            logger.error(f"Failed to get API usage stats: {e}")
-            default_stat = {"total": 0, "success": 0, "failure": 0}
-            return {
-                "calls_1m": default_stat.copy(),
-                "calls_1h": default_stat.copy(),
-                "calls_24h": default_stat.copy(),
-                "calls_month": default_stat.copy(),
-            }
+            logger.error("Statistics query failed")
+            raise
 
     async def get_api_call_details(self, period: str) -> list[dict]:
         """
@@ -171,6 +171,7 @@ class StatsService:
                     RequestLog.model_name.label("model"),
                     RequestLog.status_code.label("status_code"),
                     RequestLog.latency_ms.label("latency_ms"),
+                    RequestLog.is_success.label("is_success"),
                 )
                 .where(RequestLog.request_time >= start_time)
                 .order_by(RequestLog.request_time.desc())
@@ -180,17 +181,16 @@ class StatsService:
 
             details: list[dict] = []
             for row in results:
-                status = "failure"
-                if row["status_code"] is not None:
-                    status = "success" if 200 <= row["status_code"] < 300 else "failure"
+                code = safe_status(row["status_code"])
+                status = "success" if row["is_success"] and code is not None and 200 <= code < 300 else "failure"
 
                 record = {
                     "timestamp": row["timestamp"].isoformat(),
-                    "key": row["key"],
-                    "model": row["model"],
+                    "key": stored_ref(row["key"]),
+                    "model": safe_model(row["model"], settings),
                     "status": status,
-                    "status_code": row["status_code"],
-                    "latency_ms": row["latency_ms"],
+                    "status_code": code,
+                    "latency_ms": safe_latency(row["latency_ms"]),
                 }
 
                 details.append(record)
@@ -201,7 +201,7 @@ class StatsService:
             return details
 
         except Exception as e:
-            logger.error(f"Failed to get API call details for period '{period}': {e}")
+            logger.error("Statistics query failed")
             raise
 
     async def get_key_call_details(self, key: str, period: str) -> list[dict]:
@@ -226,8 +226,9 @@ class StatsService:
                     RequestLog.model_name.label("model"),
                     RequestLog.status_code.label("status_code"),
                     RequestLog.latency_ms.label("latency_ms"),
+                    RequestLog.is_success.label("is_success"),
                 )
-                .where(RequestLog.request_time >= start_time, RequestLog.api_key == key)
+                .where(RequestLog.request_time >= start_time, RequestLog.api_key.in_(lookup_aliases(key, configured_provider_keys(settings))))
                 .order_by(RequestLog.request_time.desc())
             )
 
@@ -235,29 +236,26 @@ class StatsService:
 
             details: list[dict] = []
             for row in results:
-                status = "failure"
-                if row["status_code"] is not None:
-                    status = "success" if 200 <= row["status_code"] < 300 else "failure"
+                if stored_ref(row["key"]) != key:
+                    continue
+                code = safe_status(row["status_code"])
+                status = "success" if row["is_success"] and code is not None and 200 <= code < 300 else "failure"
 
                 record = {
                     "timestamp": row["timestamp"].isoformat(),
-                    "key": row["key"],
-                    "model": row["model"],
+                    "key": stored_ref(row["key"]),
+                    "model": safe_model(row["model"], settings),
                     "status": status,
-                    "status_code": row["status_code"],
-                    "latency_ms": row["latency_ms"],
+                    "status_code": code,
+                    "latency_ms": safe_latency(row["latency_ms"]),
                 }
 
                 details.append(record)
 
-            logger.info(
-                f"Retrieved {len(details)} key call details for key=...{key[-4:] if key else ''} period '{period}'"
-            )
+            logger.info("Retrieved key usage statistics")
             return details
         except Exception as e:
-            logger.error(
-                f"Failed to get key call details for key=...{key[-4:] if key else ''} period '{period}': {e}"
-            )
+            logger.error("Statistics query failed")
             raise
 
     async def get_attention_keys_last_24h(
@@ -272,32 +270,25 @@ class StatsService:
             start_time = now - datetime.timedelta(hours=24)
             if not include_keys:
                 return []
+            refs = {credential_ref(key) for key in include_keys if credential_ref(key)}
+            aliases = {alias for ref in refs for alias in lookup_aliases(ref, include_keys)}
             query = (
-                select(
-                    RequestLog.api_key.label("key"),
-                    func.count(RequestLog.id).label("count"),
-                )
-                .where(
-                    RequestLog.request_time >= start_time,
-                    RequestLog.status_code == status_code,
-                    RequestLog.api_key.isnot(None),
-                    RequestLog.api_key.in_(list(include_keys)),
-                )
+                select(RequestLog.api_key.label("key"), func.count(RequestLog.id).label("count"))
+                .where(RequestLog.request_time >= start_time, RequestLog.status_code == status_code,
+                       RequestLog.api_key.in_(aliases))
                 .group_by(RequestLog.api_key)
-                .order_by(func.count(RequestLog.id).desc())
-                .limit(limit)
             )
             rows = await database.fetch_all(query)
-            return [
-                {"key": row["key"], "count": row["count"], "status_code": status_code}
-                for row in rows
-                if row["key"]
-            ]
-        except Exception as e:
-            logger.error(
-                f"Failed to get attention keys ({status_code}) in last 24h: {e}"
-            )
-            return []
+            counts = {}
+            for row in rows:
+                ref = stored_ref(row["key"])
+                if ref in refs:
+                    counts[ref] = counts.get(ref, 0) + row["count"]
+            return [{"key": ref, "count": count, "status_code": status_code}
+                    for ref, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))[:limit]]
+        except Exception:
+            logger.error("Failed to get attention key references")
+            raise
 
     async def get_key_usage_details_last_24h(self, key: str) -> Union[dict, None]:
         """
@@ -311,9 +302,7 @@ class StatsService:
             如果查询出错或没有找到记录，可能返回 None 或空字典。
             Example: {"gemini-pro": 10, "gemini-1.5-pro-latest": 5}
         """
-        logger.info(
-            f"Fetching usage details for key ending in ...{key[-4:]} for the last 24h."
-        )
+        logger.info("Retrieved key usage statistics")
         cutoff_time = datetime.datetime.now() - datetime.timedelta(hours=24)
 
         try:
@@ -322,7 +311,7 @@ class StatsService:
                     RequestLog.model_name, func.count(RequestLog.id).label("call_count")
                 )
                 .where(
-                    RequestLog.api_key == key,
+                    RequestLog.api_key.in_(lookup_aliases(key, configured_provider_keys(settings))),
                     RequestLog.request_time >= cutoff_time,
                     RequestLog.model_name.isnot(None),
                 )
@@ -333,20 +322,16 @@ class StatsService:
             results = await database.fetch_all(query)
 
             if not results:
-                logger.info(
-                    f"No usage details found for key ending in ...{key[-4:]} in the last 24h."
-                )
+                logger.info("Retrieved key usage statistics")
                 return {}
 
-            usage_details = {row["model_name"]: row["call_count"] for row in results}
-            logger.info(
-                f"Successfully fetched usage details for key ending in ...{key[-4:]}: {usage_details}"
-            )
+            usage_details = {}
+            for row in results:
+                name = safe_model(row["model_name"], settings) or "other-model"
+                usage_details[name] = usage_details.get(name, 0) + row["call_count"]
+            logger.info("Retrieved key usage statistics")
             return usage_details
 
         except Exception as e:
-            logger.error(
-                f"Failed to get key usage details for key ending in ...{key[-4:]}: {e}",
-                exc_info=True,
-            )
+            logger.error("Key usage statistics unavailable")
             raise

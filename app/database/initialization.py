@@ -22,7 +22,7 @@ def create_tables():
         Base.metadata.create_all(engine)
         logger.info("Database tables created successfully")
     except Exception as e:
-        logger.error(f"Failed to create database tables: {str(e)}")
+        logger.error("Database or log operation failed")
         raise
 
 
@@ -58,7 +58,7 @@ def import_env_to_settings():
                 
         logger.info("Environment variables imported to settings table successfully")
     except Exception as e:
-        logger.error(f"Failed to import environment variables to settings table: {str(e)}")
+        logger.error("Database or log operation failed")
         raise
 
 
@@ -73,5 +73,5 @@ def initialize_database():
         # 导入环境变量
         import_env_to_settings()
     except Exception as e:
-        logger.error(f"Failed to initialize database: {str(e)}")
+        logger.error("Database or log operation failed")
         raise

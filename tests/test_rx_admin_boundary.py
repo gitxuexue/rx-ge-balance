@@ -11,12 +11,13 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from app.handler.error_handler import ProviderFailure
+from app.core.log_privacy import credential_ref, is_key_ref, telemetry_ref
 
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN = "synthetic-admin"
@@ -59,7 +60,7 @@ class SettingsFixture(BaseModel):
 
 
 class TemplatesFixture:
-    def TemplateResponse(self, name, context):
+    def TemplateResponse(self, request, name, context):
         if name == "auth.html":
             return HTMLResponse('<form method="post" action="/auth"><input name="auth_token"><button>Sign in</button></form>')
         return HTMLResponse('<h1>Management</h1><form method="post" action="/logout"><button>Sign out</button></form>')
@@ -71,7 +72,7 @@ class ProxyResult(BaseModel):
 
 class AdminFixture:
     """Load actual route modules; all provider, persistence and scheduler operations are mocks."""
-    def __init__(self, stack):
+    def __init__(self, stack, templates=None):
         self.settings = SettingsFixture()
         self.key_manager = SimpleNamespace(
             get_keys_by_status=AsyncMock(return_value={"valid_keys": {KEY: 0}, "invalid_keys": {}}),
@@ -102,7 +103,12 @@ class AdminFixture:
         self.scheduler_start, self.scheduler_stop = Mock(), Mock()
         self.error_service = SimpleNamespace(process_get_error_logs=AsyncMock(return_value={"logs": [], "total": 0}),
                                              process_delete_all_error_logs=AsyncMock())
-        self.stats = SimpleNamespace(get_api_usage_stats=AsyncMock(return_value={}), get_api_call_details=AsyncMock(return_value=[]))
+        self.stats = SimpleNamespace(
+            get_api_usage_stats=AsyncMock(return_value={name: {"total": 0, "success": 0, "failure": 0}
+                    for name in ("calls_1m", "calls_1h", "calls_24h", "calls_month")}),
+            get_api_call_details=AsyncMock(return_value=[]), get_key_call_details=AsyncMock(return_value=[]),
+            get_key_usage_details_last_24h=AsyncMock(return_value={}), get_attention_keys_last_24h=AsyncMock(return_value=[]),
+        )
         self.update_check = AsyncMock(return_value=(False, "fixture", None))
         config_stub = SimpleNamespace(get_config=self.config_get, update_config=self.config_update, reset_config=AsyncMock(),
                                      delete_key=AsyncMock(), delete_selected_keys=AsyncMock(), fetch_ui_models=AsyncMock())
@@ -128,7 +134,8 @@ class AdminFixture:
             mod = load("rx_" + name, "app/router/" + name + ".py")
             app.include_router(mod.router)
         namespace = dict(FastAPI=FastAPI, Depends=Depends, Request=Request, HTTPException=HTTPException,
-                         HTMLResponse=HTMLResponse, RedirectResponse=RedirectResponse, templates=TemplatesFixture(),
+                         Body=Body, Query=Query, is_key_ref=is_key_ref, telemetry_ref=telemetry_ref, settings=self.settings,
+                         HTMLResponse=HTMLResponse, RedirectResponse=RedirectResponse, templates=templates or TemplatesFixture(),
                          logger=self.log, get_key_manager_instance=get_manager, StatsService=lambda: self.stats)
         namespace.update({name: getattr(self.security, name) for name in (
             "ADMIN_COOKIE", "admin_cookie_secure", "attach_admin_cookie", "has_admin_session",
@@ -271,6 +278,22 @@ class AdminBoundary(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.fx.key_manager.reset_key_failure_count.assert_awaited_once_with(KEY)
 
+    def test_telemetry_references_not_raw_keys_in_urls(self):
+        self.login()
+        ref = credential_ref(KEY)
+        self.assertEqual(self.client.get("/api/stats/key-details", params={"key":KEY,"period":"1h"}).status_code, 400)
+        self.assertEqual(self.client.get("/api/logs/errors", params={"key_search":KEY}).status_code, 400)
+        self.assertEqual(self.client.get("/api/key-usage-details/" + KEY).status_code, 400)
+        self.assertEqual(self.client.post("/api/stats/key-details", headers=ORIGIN,
+                                          json={"key":KEY,"period":"1h"}).status_code, 200)
+        self.fx.stats.get_key_call_details.assert_awaited_once_with(ref, "1h")
+        response = self.client.post("/gemini/v1beta/verify-selected-keys", headers=ORIGIN, json={"keys":[ref, KEY]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["successful_keys"], [ref])
+        self.assertNotIn(KEY, response.text)
+        self.fx.chat.generate_content.assert_awaited_once()
+        self.assertEqual(self.fx.chat.generate_content.await_args.args[-1], KEY)
+
     def test_explicit_cors_no_cookies_and_unknown_origin_denied(self):
         for origin, expected in (("https://client.example", True), ("https://evil.example", False)):
             r = self.client.options("/v1/models", headers={"Origin":origin, "Access-Control-Request-Method":"GET",
@@ -279,6 +302,32 @@ class AdminBoundary(unittest.TestCase):
             self.assertNotIn("access-control-allow-credentials", r.headers)
             if expected:
                 self.assertEqual(r.headers["access-control-allow-origin"], origin)
+
+
+@unittest.skipUnless(importlib.util.find_spec("jinja2"), "Jinja2 is required for template rendering")
+class RealAdminTemplate(unittest.TestCase):
+    def test_production_templates_render_with_current_fastapi(self):
+        from fastapi.templating import Jinja2Templates
+        with ExitStack() as stack:
+            templates = Jinja2Templates(directory=str(ROOT / "app/templates"))
+            templates.env.globals["static_url"] = lambda path: "/static/" + path
+            fixture = AdminFixture(stack, templates=templates)
+            client = stack.enter_context(TestClient(fixture.app, base_url="https://testserver", follow_redirects=False))
+            self.assertEqual(client.get("/").status_code, 200)
+            self.assertEqual(client.post("/auth", headers=ORIGIN, data={"auth_token":ADMIN}).status_code, 303)
+            for path in ("/keys", "/config", "/logs"):
+                result = client.get(path)
+                self.assertEqual(result.status_code, 200)
+                self.assertIn('action="/logout"', result.text)
+            logs = client.get("/logs").text
+            self.assertIn("凭据编号", logs)
+            self.assertNotIn('id="modalRequestMsg"', logs)
+            editor = client.get("/config").text
+            self.assertNotIn('id="ERROR_LOG_RECORD_REQUEST_BODY"', editor)
+            fixture.stats.get_api_usage_stats.side_effect = RuntimeError("synthetic-db-failure")
+            result = client.get("/keys")
+            self.assertEqual(result.status_code, 200)
+            self.assertIn("统计暂不可用", result.text)
 
 
 class ConfigTransaction(unittest.IsolatedAsyncioTestCase):

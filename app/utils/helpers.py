@@ -2,16 +2,18 @@
 通用工具函数模块
 """
 
-import base64
+from __future__ import annotations
+
 import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-import requests
 
-from app.config.config import Settings
+if TYPE_CHECKING:
+    from app.config.config import Settings
+from app.log.logger import redact_key_for_logging
 from app.core.constants import DATA_URL_PATTERN, IMAGE_URL_PATTERN, VALID_IMAGE_RATIOS
 
 helper_logger = logging.getLogger("app.utils")
@@ -44,28 +46,6 @@ def extract_mime_type_and_data(base64_string: str) -> Tuple[Optional[str], str]:
 
     # 如果不是预期格式，假定它只是数据部分
     return None, base64_string
-
-
-def convert_image_to_base64(url: str) -> str:
-    """
-    将图片URL转换为base64编码
-
-    Args:
-        url: 图片URL
-
-    Returns:
-        str: base64编码的图片数据
-
-    Raises:
-        Exception: 如果获取图片失败
-    """
-    response = requests.get(url)
-    if response.status_code == 200:
-        # 将图片内容转换为base64
-        img_data = base64.b64encode(response.content).decode("utf-8")
-        return img_data
-    else:
-        raise Exception(f"Failed to fetch image: {response.status_code}")
 
 
 def format_json_response(data: Dict[str, Any], indent: int = 2) -> str:
@@ -158,25 +138,6 @@ def is_valid_api_key(key: str) -> bool:
         return len(key) >= 30
 
     return False
-
-
-def redact_key_for_logging(key: str) -> str:
-    """
-    Redacts API key for secure logging by showing only first and last 6 characters.
-
-    Args:
-        key: API key to redact
-
-    Returns:
-        str: Redacted key in format "first6...last6" or descriptive placeholder for edge cases
-    """
-    if not key:
-        return key
-
-    if len(key) <= 12:
-        return f"{key[:3]}...{key[-3:]}"
-    else:
-        return f"{key[:6]}...{key[-6:]}"
 
 
 def get_current_version(default_version: str = "0.0.0") -> str:

@@ -90,7 +90,6 @@ class OpenAICompatiableService:
                 error_type="openai-compatiable-non-stream",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=request if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
             )
             raise failure from None
         finally:
@@ -142,9 +141,6 @@ class OpenAICompatiableService:
                 error_type="openai-compatiable-stream",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=(
-                    payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None
-                ),
                 request_datetime=request_datetime,
             )
 

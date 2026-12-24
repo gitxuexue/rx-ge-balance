@@ -312,7 +312,7 @@ async def get_key_manager_instance(
                             break
                 except ValueError:
                     logger.warning(
-                        f"Preserved next key '{_preserved_next_key_in_cycle}' not found in preserved old API keys. "
+                        f"Preserved next key '{redact_key_for_logging(_preserved_next_key_in_cycle)}' not found in preserved old API keys. "
                         "New cycle will start from the beginning of the new list."
                     )
                 except Exception as e:
@@ -329,11 +329,11 @@ async def get_key_manager_instance(
                     for _ in range(target_idx):
                         next(_singleton_instance.key_cycle)
                     logger.info(
-                        f"Key cycle in new instance advanced. Next call to get_next_key() will yield: {start_key_for_new_cycle}"
+                        f"Key cycle in new instance advanced. Next call to get_next_key() will yield: {redact_key_for_logging(start_key_for_new_cycle)}"
                     )
                 except ValueError:
                     logger.warning(
-                        f"Determined start key '{start_key_for_new_cycle}' not found in new API keys during cycle advancement. "
+                        f"Determined start key '{redact_key_for_logging(start_key_for_new_cycle)}' not found in new API keys during cycle advancement. "
                         "New cycle will start from the beginning."
                     )
                 except StopIteration:
@@ -382,7 +382,7 @@ async def get_key_manager_instance(
                             break
                 except ValueError:
                     logger.warning(
-                        f"Preserved next key '{_preserved_vertex_next_key_in_cycle}' not found in preserved old Vertex Express API keys. "
+                        f"Preserved next key '{redact_key_for_logging(_preserved_vertex_next_key_in_cycle)}' not found in preserved old Vertex Express API keys. "
                         "New cycle will start from the beginning of the new list."
                     )
                 except Exception as e:
@@ -399,11 +399,11 @@ async def get_key_manager_instance(
                     for _ in range(target_idx):
                         next(_singleton_instance.vertex_key_cycle)
                     logger.info(
-                        f"Vertex key cycle in new instance advanced. Next call to get_next_vertex_key() will yield: {start_key_for_new_vertex_cycle}"
+                        f"Vertex key cycle in new instance advanced. Next call to get_next_vertex_key() will yield: {redact_key_for_logging(start_key_for_new_vertex_cycle)}"
                     )
                 except ValueError:
                     logger.warning(
-                        f"Determined start key '{start_key_for_new_vertex_cycle}' not found in new Vertex Express API keys during cycle advancement. "
+                        f"Determined start key '{redact_key_for_logging(start_key_for_new_vertex_cycle)}' not found in new Vertex Express API keys during cycle advancement. "
                         "New cycle will start from the beginning."
                     )
                 except StopIteration:

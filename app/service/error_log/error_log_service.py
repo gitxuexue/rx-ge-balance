@@ -23,9 +23,7 @@ async def delete_old_error_logs():
 
     days_to_keep = settings.AUTO_DELETE_ERROR_LOGS_DAYS
     if not isinstance(days_to_keep, int) or days_to_keep <= 0:
-        logger.error(
-            f"Invalid AUTO_DELETE_ERROR_LOGS_DAYS value: {days_to_keep}. Must be a positive integer. Skipping deletion."
-        )
+        logger.error("Error log operation failed")
         return
 
     cutoff_date = datetime.now() - timedelta(days=days_to_keep)
@@ -61,9 +59,7 @@ async def delete_old_error_logs():
         )
 
     except Exception as e:
-        logger.error(
-            f"Error during automatic deletion of error logs: {e}", exc_info=True
-        )
+        logger.error("Error log operation failed")
 
 
 async def process_get_error_logs(
@@ -101,7 +97,7 @@ async def process_get_error_logs(
         )
         return {"logs": logs_data, "total": total_count}
     except Exception as e:
-        logger.error(f"Service error in process_get_error_logs: {e}", exc_info=True)
+        logger.error("Error log operation failed")
         raise
 
 
@@ -114,10 +110,7 @@ async def process_get_error_log_details(log_id: int) -> Optional[Dict[str, Any]]
         log_details = await db_services.get_error_log_details(log_id=log_id)
         return log_details
     except Exception as e:
-        logger.error(
-            f"Service error in process_get_error_log_details for ID {log_id}: {e}",
-            exc_info=True,
-        )
+        logger.error("Error log operation failed")
         raise
 
 
@@ -138,10 +131,7 @@ async def process_find_error_log_by_info(
             window_seconds=window_seconds,
         )
     except Exception as e:
-        logger.error(
-            f"Service error in process_find_error_log_by_info: {e}",
-            exc_info=True,
-        )
+        logger.error("Error log operation failed")
         raise
 
 
@@ -156,10 +146,7 @@ async def process_delete_error_logs_by_ids(log_ids: List[int]) -> int:
         deleted_count = await db_services.delete_error_logs_by_ids(log_ids)
         return deleted_count
     except Exception as e:
-        logger.error(
-            f"Service error in process_delete_error_logs_by_ids for IDs {log_ids}: {e}",
-            exc_info=True,
-        )
+        logger.error("Error log operation failed")
         raise
 
 
@@ -172,10 +159,7 @@ async def process_delete_error_log_by_id(log_id: int) -> bool:
         success = await db_services.delete_error_log_by_id(log_id)
         return success
     except Exception as e:
-        logger.error(
-            f"Service error in process_delete_error_log_by_id for ID {log_id}: {e}",
-            exc_info=True,
-        )
+        logger.error("Error log operation failed")
         raise
 
 
@@ -195,8 +179,5 @@ async def process_delete_all_error_logs() -> int:
         )
         return deleted_count
     except Exception as e:
-        logger.error(
-            f"Service error in process_delete_all_error_logs: {e}",
-            exc_info=True,
-        )
+        logger.error("Error log operation failed")
         raise

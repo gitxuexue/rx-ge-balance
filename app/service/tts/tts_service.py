@@ -89,11 +89,6 @@ class TTSService:
                     error_type="google-tts",
                     error_log=error_log_msg,
                     error_code=status_code,
-                    request_msg=(
-                        request.input
-                        if settings.ERROR_LOG_RECORD_REQUEST_BODY
-                        else None
-                    ),
                 )
             await add_request_log(
                 model_name=settings.TTS_MODEL,

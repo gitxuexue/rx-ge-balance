@@ -147,8 +147,8 @@ async def generate_content(
             if "AUDIO" in response_modalities and speech_config:
                 is_native_tts = True
                 logger.info("Detected native Gemini TTS request")
-                logger.info(f"TTS responseModalities: {response_modalities}")
-                logger.info(f"TTS speechConfig: {speech_config}")
+                logger.info("TTS response modalities supplied")
+                logger.info("TTS speech configuration supplied")
 
         logger.info(f"Using API key: {redact_key_for_logging(api_key)}")
 

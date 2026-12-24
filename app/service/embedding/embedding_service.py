@@ -25,22 +25,6 @@ class EmbeddingService:
         status_code = None
         response = None
         error_log_msg = ""
-        if isinstance(input_text, list):
-            request_msg_log = {
-                "input_truncated": [
-                    str(item)[:100] + "..." if len(str(item)) > 100 else str(item)
-                    for item in input_text[:5]
-                ]
-            }
-            if len(input_text) > 5:
-                request_msg_log["input_truncated"].append("...")
-        else:
-            request_msg_log = {
-                "input_truncated": (
-                    input_text[:1000] + "..." if len(input_text) > 1000 else input_text
-                )
-            }
-
         try:
             client = openai.OpenAI(api_key=api_key, base_url=settings.BASE_URL)
             response = client.embeddings.create(input=input_text, model=model)
@@ -69,11 +53,6 @@ class EmbeddingService:
                     error_type="openai-embedding",
                     error_log=error_log_msg,
                     error_code=status_code,
-                    request_msg=(
-                        request_msg_log
-                        if settings.ERROR_LOG_RECORD_REQUEST_BODY
-                        else None
-                    ),
                     request_datetime=request_datetime,
                 )
             await add_request_log(

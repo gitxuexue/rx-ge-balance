@@ -72,7 +72,7 @@ async def check_failed_keys():
                 await key_manager.reset_key_failure_count(key)
             except Exception as e:
                 logger.warning(
-                    f"Key {log_key} verification failed: {str(e)}. Incrementing failure count."
+                    f"Key {log_key} verification failed. Incrementing failure count."
                 )
                 # 直接操作计数器，需要加锁
                 async with key_manager.failure_count_lock:

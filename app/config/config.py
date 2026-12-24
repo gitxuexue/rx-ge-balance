@@ -136,7 +136,6 @@ class Settings(BaseSettings):
 
     # 日志配置
     LOG_LEVEL: str = "INFO"
-    ERROR_LOG_RECORD_REQUEST_BODY: bool = False
     AUTO_DELETE_ERROR_LOGS_ENABLED: bool = True
     AUTO_DELETE_ERROR_LOGS_DAYS: int = 7
     AUTO_DELETE_REQUEST_LOGS_ENABLED: bool = False
@@ -184,9 +183,7 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
                     return [
                         item.strip() for item in db_value.split(",") if item.strip()
                     ]
-                logger.warning(
-                    f"Could not parse '{db_value}' as List[str] for key '{key}', falling back to comma split or empty list."
-                )
+                logger.warning("Stored configuration value could not be parsed")
                 return [item.strip() for item in db_value.split(",") if item.strip()]
             # 处理 List[Dict[str, str]]
             elif args and get_origin(args[0]) is dict:
@@ -202,24 +199,16 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
                         if valid:
                             return parsed
                         else:
-                            logger.warning(
-                                f"Invalid structure in List[Dict[str, str]] for key '{key}'. Value: {db_value}"
-                            )
+                            logger.warning("Stored configuration value could not be parsed")
                             return []
                     else:
-                        logger.warning(
-                            f"Parsed DB value for key '{key}' is not a list type. Value: {db_value}"
-                        )
+                        logger.warning("Stored configuration value could not be parsed")
                         return []
                 except json.JSONDecodeError:
-                    logger.error(
-                        f"Could not parse '{db_value}' as JSON for List[Dict[str, str]] for key '{key}'. Returning empty list."
-                    )
+                    logger.warning("Stored configuration value could not be parsed")
                     return []
                 except Exception as e:
-                    logger.error(
-                        f"Error parsing List[Dict[str, str]] for key '{key}': {e}. Value: {db_value}. Returning empty list."
-                    )
+                    logger.warning("Stored configuration value could not be parsed")
                     return []
         # 处理 Dict 类型
         elif origin_type is dict:
@@ -231,13 +220,9 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
                     if isinstance(parsed, dict):
                         parsed_dict = {str(k): str(v) for k, v in parsed.items()}
                     else:
-                        logger.warning(
-                            f"Parsed DB value for key '{key}' is not a dictionary type. Value: {db_value}"
-                        )
+                        logger.warning("Stored configuration value could not be parsed")
                 except json.JSONDecodeError:
-                    logger.error(
-                        f"Could not parse '{db_value}' as Dict[str, str] for key '{key}'. Returning empty dict."
-                    )
+                    logger.warning("Stored configuration value could not be parsed")
                 return parsed_dict
             # 处理 Dict[str, float]
             elif args and args == (str, float):
@@ -247,14 +232,10 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
                     if isinstance(parsed, dict):
                         parsed_dict = {str(k): float(v) for k, v in parsed.items()}
                     else:
-                        logger.warning(
-                            f"Parsed DB value for key '{key}' is not a dictionary type. Value: {db_value}"
-                        )
+                        logger.warning("Stored configuration value could not be parsed")
                 except (json.JSONDecodeError, ValueError, TypeError) as e1:
                     if isinstance(e1, json.JSONDecodeError) and "'" in db_value:
-                        logger.warning(
-                            f"Failed initial JSON parse for key '{key}'. Attempting to replace single quotes. Error: {e1}"
-                        )
+                        logger.warning("Stored configuration value could not be parsed")
                         try:
                             corrected_db_value = db_value.replace("'", '"')
                             parsed = json.loads(corrected_db_value)
@@ -263,17 +244,11 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
                                     str(k): float(v) for k, v in parsed.items()
                                 }
                             else:
-                                logger.warning(
-                                    f"Parsed DB value (after quote replacement) for key '{key}' is not a dictionary type. Value: {corrected_db_value}"
-                                )
+                                logger.warning("Stored configuration value could not be parsed")
                         except (json.JSONDecodeError, ValueError, TypeError) as e2:
-                            logger.error(
-                                f"Could not parse '{db_value}' as Dict[str, float] for key '{key}' even after replacing quotes: {e2}. Returning empty dict."
-                            )
+                            logger.warning("Stored configuration value could not be parsed")
                     else:
-                        logger.error(
-                            f"Could not parse '{db_value}' as Dict[str, float] for key '{key}': {e1}. Returning empty dict."
-                        )
+                        logger.warning("Stored configuration value could not be parsed")
                 return parsed_dict
         # 处理 bool
         elif target_type == bool:
@@ -288,9 +263,7 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
         else:
             return db_value
     except (ValueError, TypeError, json.JSONDecodeError) as e:
-        logger.warning(
-            f"Failed to parse db_value '{db_value}' for key '{key}' as type {target_type}: {e}. Using original string value."
-        )
+        logger.warning("Stored configuration value could not be parsed")
         return db_value  # 解析失败则返回原始字符串
 
 

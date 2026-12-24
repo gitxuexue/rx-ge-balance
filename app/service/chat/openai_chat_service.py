@@ -332,7 +332,7 @@ class OpenAIChatService:
                     if response.get("candidates"):
                         candidate = response["candidates"][0]
                         content = candidate.get("content", {})
-                        logger.error(f"Content structure: {content}")
+                        logger.error("Unexpected content structure")
 
                 # 重新抛出异常
                 raise response_error
@@ -361,7 +361,6 @@ class OpenAIChatService:
                 error_type="openai-chat-non-stream",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
                 request_datetime=request_datetime,
             )
             raise failure from None
@@ -547,9 +546,6 @@ class OpenAIChatService:
                 error_type="openai-chat-stream",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=(
-                    payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None
-                ),
                 request_datetime=request_datetime,
             )
 
@@ -634,11 +630,6 @@ class OpenAIChatService:
                 error_type="openai-image-stream",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=(
-                    {"image_data_truncated": image_data[:1000]}
-                    if settings.ERROR_LOG_RECORD_REQUEST_BODY
-                    else None
-                ),
                 request_datetime=request_datetime,
             )
             raise
@@ -689,11 +680,6 @@ class OpenAIChatService:
                 error_type="openai-image-non-stream",
                 error_log=error_log_msg,
                 error_code=status_code,
-                request_msg=(
-                    {"image_data_truncated": image_data[:1000]}
-                    if settings.ERROR_LOG_RECORD_REQUEST_BODY
-                    else None
-                ),
                 request_datetime=request_datetime,
             )
             raise

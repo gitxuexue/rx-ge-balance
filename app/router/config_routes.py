@@ -8,11 +8,11 @@ from fastapi import Depends, APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.security import attach_admin_cookie, require_admin_session
+from app.core.log_privacy import credential_ref, resolve_configured_key
 from app.config.config import settings
 from app.log.logger import Logger, get_config_routes_logger
 from app.service.config.config_service import ConfigService
 from app.service.proxy.proxy_check_service import get_proxy_check_service, ProxyCheckResult
-from app.utils.helpers import redact_key_for_logging
 
 router = APIRouter(prefix="/api/config", tags=["config"], dependencies=[Depends(require_admin_session)])
 
@@ -60,53 +60,51 @@ async def reset_config(request: Request):
 
 
 class DeleteKeysRequest(BaseModel):
-    keys: List[str] = Field(..., description="List of API keys to delete")
+    keys: List[str] = Field(min_length=1, max_length=1000)
 
 
-@router.delete("/keys/{key_to_delete}", response_model=Dict[str, Any])
-async def delete_single_key(key_to_delete: str, request: Request):
+class DeleteKeyRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=512)
+
+
+def _resolve_delete_keys(labels):
+    configured = set(settings.API_KEYS or [])
+    keys = [resolve_configured_key(label, configured) for label in labels]
+    if not keys or any(key is None for key in keys):
+        raise HTTPException(status_code=404, detail="Configured key not found")
+    return list(dict.fromkeys(keys))
+
+
+@router.post("/keys/delete", response_model=Dict[str, Any])
+async def delete_single_key(payload: DeleteKeyRequest):
+    key = _resolve_delete_keys([payload.key])[0]
     try:
-        logger.info(f"Attempting to delete key: {redact_key_for_logging(key_to_delete)}")
-        result = await ConfigService.delete_key(key_to_delete)
+        result = await ConfigService.delete_key(key)
         if not result.get("success"):
-            raise HTTPException(
-                status_code=(
-                    404 if "not found" in result.get("message", "").lower() else 400
-                ),
-                detail=result.get("message"),
-            )
-        return result
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        logger.error(f"Error deleting key '{redact_key_for_logging(key_to_delete)}': {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error deleting key: {str(e)}")
+            raise HTTPException(status_code=404, detail="Configured key not found")
+        return {"success": True, "message": "Key deleted"}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Administrative key deletion failed")
+        raise HTTPException(status_code=500, detail="Key deletion failed") from None
 
 
 @router.post("/keys/delete-selected", response_model=Dict[str, Any])
-async def delete_selected_keys_route(
-    delete_request: DeleteKeysRequest, request: Request
-):
-
-    if not delete_request.keys:
-        logger.warning("Attempt to bulk delete keys with an empty list.")
-        raise HTTPException(status_code=400, detail="No keys provided for deletion.")
-
+async def delete_selected_keys_route(delete_request: DeleteKeysRequest):
+    keys = _resolve_delete_keys(delete_request.keys)
     try:
-        logger.info(f"Attempting to bulk delete {len(delete_request.keys)} keys.")
-        result = await ConfigService.delete_selected_keys(delete_request.keys)
-        if not result.get("success") and result.get("deleted_count", 0) == 0:
-            raise HTTPException(
-                status_code=400, detail=result.get("message", "Failed to delete keys.")
-            )
-        return result
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        logger.error(f"Error bulk deleting keys: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500, detail=f"Error bulk deleting keys: {str(e)}"
-        )
+        result = await ConfigService.delete_selected_keys(keys)
+        if not result.get("success"):
+            raise HTTPException(status_code=400, detail="Key deletion failed")
+        return {"success": True, "deleted_count": result.get("deleted_count", 0),
+                "not_found_keys": [credential_ref(key) for key in result.get("not_found_keys", [])],
+                "message": "Selected keys deleted"}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Administrative bulk key deletion failed")
+        raise HTTPException(status_code=500, detail="Key deletion failed") from None
 
 
 @router.get("/ui/models")
@@ -143,7 +141,7 @@ async def check_single_proxy(proxy_request: ProxyCheckRequest, request: Request)
     """Check if a single proxy is available"""
     
     try:
-        logger.info(f"Checking single proxy: {proxy_request.proxy}")
+        logger.info("Checking configured proxy")
         proxy_service = get_proxy_check_service()
         result = await proxy_service.check_single_proxy(
             proxy_request.proxy, 
@@ -151,8 +149,8 @@ async def check_single_proxy(proxy_request: ProxyCheckRequest, request: Request)
         )
         return result
     except Exception as e:
-        logger.error(f"Proxy check failed: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Proxy check failed: {str(e)}")
+        logger.error("Proxy check failed")
+        raise HTTPException(status_code=500, detail="Proxy check failed")
 
 
 @router.post("/proxy/check-all", response_model=List[ProxyCheckResult])
@@ -169,8 +167,8 @@ async def check_all_proxies(batch_request: ProxyBatchCheckRequest, request: Requ
         )
         return results
     except Exception as e:
-        logger.error(f"Batch proxy check failed: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Batch proxy check failed: {str(e)}")
+        logger.error("Batch proxy check failed")
+        raise HTTPException(status_code=500, detail="Batch proxy check failed")
 
 
 @router.get("/proxy/cache-stats")

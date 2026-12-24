@@ -31,6 +31,7 @@ The Flight Deck shows **synthetic**, repeatable events rather than real provider
 | Inline media | Chat conversion accepts bounded PNG, JPEG, and WebP data URLs; does not fetch remote image URLs |
 | Files | Mandatory per-client ownership on native Gemini file routes and references; opaque resumable sessions |
 | Administration | Separate client and administrator credentials, expiring server-side sessions, same-origin mutations |
+| Diagnostics | Credential references and normalized status metadata; no durable request bodies |
 | Startup | Separate process liveness and initialization readiness checks |
 | Protocols | Inherited Gemini, OpenAI-compatible and Vertex Express chat adapters; targeted regression checks |
 
@@ -41,6 +42,10 @@ Native Files requests authenticate with the same gateway client credential on ev
 ## Administrator and client API
 
 For the real gateway, configure different strong random values in `AUTH_TOKEN` (administrator only) and `ALLOWED_TOKENS` (client API only). Empty or shared admin credentials do not permit administration. Existing installations with a blank or shared database admin can recover by setting a distinct startup `AUTH_TOKEN`; existing distinct database admin settings retain priority. Use the login page on the same origin. A bounded server-side session expires, is revoked on logout, and is refreshed when the admin credential changes. The admin credential is write-only in configuration responses. Native key maintenance requires that session and uses JSON bodies for individual verify/reset operations, not credential-bearing URLs. Cookie-authenticated mutations require same-origin requests; CORS is disabled by default (optional exact startup-environment `API_CORS_ORIGINS`, no credentialed CORS). Use a single gateway process and HTTPS/trusted proxy configuration for non-local deployments. Gateway credentials and historical database records still need protected storage.
+
+## Minimal diagnostic records
+
+New request and error records store stable SHA-256 credential references (`rx-key-v1:…`), bounded model/operation labels, status and timing, not reusable provider keys, raw errors or request bodies. The error list and details project legacy records into that same metadata view without selecting their old prompt/error text or rewriting the database. Search by the full credential reference; an old raw-key record can be correlated when the key is still configured. Administrative key operations and stats accept references (or currently configured keys in private JSON bodies); no raw key is placed in a stats or delete URL. The attention list copies a reference, not a credential. Database errors are shown as unavailable, not zero activity. Historical database rows and operational provider secrets still require protected storage; references are not encryption.
 
 ## Engineering
 
@@ -53,10 +58,10 @@ Flight Deck (offline)         Gateway (FastAPI)
                                provider adapter
 ```
 
-Local targeted tests, with FastAPI, HTTPX and python-multipart installed:
+Local targeted tests with FastAPI, HTTPX and python-multipart. SQLAlchemy, databases and aiosqlite enable the disposable SQLite contract; Jinja2 enables template rendering tests:
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary tests.test_rx_log_privacy tests.test_key_redaction -v
 ```
 
 The gateway is under active development. Remaining outbound URL paths, legacy and provider-secret storage, actual provider/SDK integration, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.

@@ -1,8 +1,11 @@
+from copy import copy
 import logging
 import platform
 import re
 import sys
 from typing import Dict, Optional
+
+from app.core.log_privacy import credential_ref
 
 # ANSI转义序列颜色代码
 COLORS = {
@@ -28,13 +31,19 @@ class ColoredFormatter(logging.Formatter):
     """
 
     def format(self, record):
+        record = copy(record)
+        # Never render a traceback containing provider payloads or SQL bindings.
+        if record.exc_info:
+            record.exc_info = None
+            record.exc_text = None
+        record.stack_info = None
         # 获取对应级别的颜色代码
         color = COLORS.get(record.levelname, "")
         # 添加颜色代码和重置代码
         record.levelname = f"{color}{record.levelname}\033[0m"
         # 创建包含文件名和行号的固定宽度字符串
         record.fileloc = f"[{record.filename}:{record.lineno}]"
-        return super().format(record)
+        return _GENERAL_LOG_REDACTOR._redact_api_keys_in_message(super().format(record))
 
 
 class AccessLogFormatter(logging.Formatter):
@@ -45,11 +54,12 @@ class AccessLogFormatter(logging.Formatter):
     # Secrets in arbitrary query values cannot be recognized by key prefix.
     QUERY_PATTERN = re.compile(r'\?[^\s"\']*')
     BEARER_PATTERN = re.compile(r'(?i)\bBearer\s+[^\s"\',;]+')
-    USERINFO_PATTERN = re.compile(r'(?i)(https?://)[^/\s@]+@')
+    USERINFO_PATTERN = re.compile(r'(?i)((?:https?|socks5h?)://)[^/\s@]+@')
+    LEGACY_KEY_PATH = re.compile(r'(/(?:verify-key|reset-fail-count|api/config/keys|api/key-usage-details)/)[^?\s"\']+')
 
     # API key patterns to match in URLs
     API_KEY_PATTERNS = [
-        r"\bAIza[0-9A-Za-z_-]{35}",  # Google API keys (like Gemini)
+        r"\bAIza[0-9A-Za-z_-]{25,}",  # Google API keys (like Gemini)
         r"\bsk-[0-9A-Za-z_-]{20,}",  # OpenAI and general sk- prefixed keys
     ]
 
@@ -76,6 +86,7 @@ class AccessLogFormatter(logging.Formatter):
             message = self.QUERY_PATTERN.sub("?[redacted]", message)
             message = self.BEARER_PATTERN.sub("Bearer [redacted]", message)
             message = self.USERINFO_PATTERN.sub(r"\1[redacted]@", message)
+            message = self.LEGACY_KEY_PATH.sub(r"\1[redacted]", message)
             for pattern in self.compiled_patterns:
                 message = pattern.sub("[redacted]", message)
 
@@ -89,24 +100,17 @@ class AccessLogFormatter(logging.Formatter):
             return "[LOG_REDACTION_ERROR]"
 
 
-def redact_key_for_logging(key: str) -> str:
-    """
-    Redacts API key for secure logging by showing only first and last 6 characters.
+def redact_key_for_logging(value: str) -> str:
+    """Only a short digest label; never expose characters of a real key."""
+    if not isinstance(value, str) or not value.strip():
+        return "[no-credential]"
+    if len(value) <= 12:
+        return "[short-credential]"
+    return "key-ref:" + credential_ref(value)[-12:]
 
-    Args:
-        key: API key to redact
 
-    Returns:
-        str: Redacted key in format "first6...last6" or descriptive placeholder for edge cases
-    """
-    if not key:
-        return key
-
-    if len(key) <= 12:
-        return f"{key[:3]}...{key[-3:]}"
-    else:
-        return f"{key[:6]}...{key[-6:]}"
-
+# Defense in depth for recognized token patterns and secret-bearing URLs.
+_GENERAL_LOG_REDACTOR = AccessLogFormatter()
 
 # 日志格式 - 使用 fileloc 并设置固定宽度 (例如 30)
 FORMATTER = ColoredFormatter(
@@ -337,6 +341,8 @@ def setup_access_logging():
     # Keep warnings/errors available but do not emit routine full request URLs.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    logging.getLogger("databases").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
 
     # Get the uvicorn access logger
     access_logger = logging.getLogger("uvicorn.access")

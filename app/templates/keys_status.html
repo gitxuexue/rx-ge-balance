@@ -1249,7 +1249,7 @@ endblock %} {% block head_extra_styles %}
             <span>API调用统计</span>
           </h3>
           <span class="text-xs text-gray-500"
-            >本月: {{ api_stats.calls_month.total }}</span
+            >{% if stats_available %}本月: {{ api_stats.calls_month.total }}{% else %}统计暂不可用{% endif %}</span
           >
         </div>
         <div class="stats-grid">
@@ -1257,7 +1257,7 @@ endblock %} {% block head_extra_styles %}
             class="stat-item stat-warning cursor-pointer hover:bg-amber-100"
             title="点击查看1分钟内调用详情"
             data-period="1m"
-            onclick="showApiCallDetails('1m', '{{ api_stats.calls_1m.total }}', '{{ api_stats.calls_1m.success }}', '{{ api_stats.calls_1m.failure }}')"
+            {% if stats_available %}onclick="showApiCallDetails('1m', '{{ api_stats.calls_1m.total }}', '{{ api_stats.calls_1m.success }}', '{{ api_stats.calls_1m.failure }}')"{% endif %}
           >
             <div class="stat-value">{{ api_stats.calls_1m.total }}</div>
             <div class="stat-label">1分钟调用</div>
@@ -1267,7 +1267,7 @@ endblock %} {% block head_extra_styles %}
             class="stat-item stat-info cursor-pointer hover:bg-blue-100"
             title="点击查看1小时内调用详情"
             data-period="1h"
-            onclick="showApiCallDetails('1h', '{{ api_stats.calls_1h.total }}', '{{ api_stats.calls_1h.success }}', '{{ api_stats.calls_1h.failure }}')"
+            {% if stats_available %}onclick="showApiCallDetails('1h', '{{ api_stats.calls_1h.total }}', '{{ api_stats.calls_1h.success }}', '{{ api_stats.calls_1h.failure }}')"{% endif %}
           >
             <div class="stat-value">{{ api_stats.calls_1h.total }}</div>
             <div class="stat-label">1小时调用</div>
@@ -1277,7 +1277,7 @@ endblock %} {% block head_extra_styles %}
             class="stat-item stat-primary cursor-pointer hover:bg-indigo-100"
             title="点击查看24小时内调用详情"
             data-period="24h"
-            onclick="showApiCallDetails('24h', '{{ api_stats.calls_24h.total }}', '{{ api_stats.calls_24h.success }}', '{{ api_stats.calls_24h.failure }}')"
+            {% if stats_available %}onclick="showApiCallDetails('24h', '{{ api_stats.calls_24h.total }}', '{{ api_stats.calls_24h.success }}', '{{ api_stats.calls_24h.failure }}')"{% endif %}
           >
             <div class="stat-value">{{ api_stats.calls_24h.total }}</div>
             <div class="stat-label">24小时调用</div>
@@ -1357,7 +1357,7 @@ endblock %} {% block head_extra_styles %}
             onclick="event.stopPropagation(); copySelectedKeys('attention')"
             disabled
           >
-            <i class="fas fa-copy"></i> 批量复制
+            <i class="fas fa-copy"></i> 复制编号
           </button>
           <button
             class="flex items-center gap-1 bg-red-800 hover:bg-red-900 text-white px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-200 disabled:cursor-not-allowed"

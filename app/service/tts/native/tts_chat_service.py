@@ -45,7 +45,7 @@ class TTSGeminiChatService(GeminiChatService):
         try:
             # 添加调试日志
             logger.info(f"TTS request model: {model}")
-            logger.info(f"TTS request generationConfig: {request.generationConfig}")
+            logger.info("TTS request configuration received")
 
             # 检查是否是TTS模型，如果是，需要特殊处理
             if "tts" in model.lower():
@@ -116,7 +116,7 @@ class TTSGeminiChatService(GeminiChatService):
                     "No generationConfig found in request, TTS fields may be missing"
                 )
 
-            logger.info(f"TTS payload before API call: {payload}")
+            logger.info("Submitting TTS request")
 
             # 调用API
             response = await self.api_client.generate_content(payload, model, api_key)
@@ -149,11 +149,6 @@ class TTSGeminiChatService(GeminiChatService):
                 error_type="tts-api-error",
                 error_log=error_msg,
                 error_code=status_code,
-                request_msg=(
-                    request.model_dump(exclude_none=False)
-                    if settings.ERROR_LOG_RECORD_REQUEST_BODY
-                    else None
-                ),
             )
 
             logger.error(f"TTS API call failed: {error_msg}")

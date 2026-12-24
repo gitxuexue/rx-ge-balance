@@ -2238,31 +2238,7 @@ endblock %} {% block head_extra_styles %}
           </select>
         </div>
 
-        <!-- 错误日志记录请求体 -->
-        <div class="mb-6">
-          <div class="flex items-center justify-between">
-            <label
-              for="ERROR_LOG_RECORD_REQUEST_BODY"
-              class="font-semibold text-gray-700"
-              >错误日志记录请求体
-              <i class="fas fa-question-circle text-gray-400 ml-1 cursor-help" title="关闭可减少大量磁盘空间占用，默认关闭"></i>
-            </label>
-            <div
-              class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in"
-            >
-              <input
-                type="checkbox"
-                name="ERROR_LOG_RECORD_REQUEST_BODY"
-                id="ERROR_LOG_RECORD_REQUEST_BODY"
-                class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"
-              />
-              <label
-                for="ERROR_LOG_RECORD_REQUEST_BODY"
-                class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-300 cursor-pointer"
-              ></label>
-            </div>
-          </div>
-        </div>
+        <p class="mb-5 text-sm text-gray-500">诊断日志仅保存凭据编号、模型、操作与状态摘要，不保留请求正文。</p>
 
         <!-- 自动删除错误日志 -->
         <div class="mb-6">

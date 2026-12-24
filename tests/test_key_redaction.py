@@ -7,6 +7,7 @@ import logging
 from unittest.mock import patch, MagicMock
 
 from app.utils.helpers import redact_key_for_logging
+from app.core.log_privacy import credential_ref
 from app.log.logger import AccessLogFormatter
 
 
@@ -19,63 +20,63 @@ class TestKeyRedaction(unittest.TestCase):
         # This value is a random generated string for testing
         gemini_key = "AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI"
         result = redact_key_for_logging(gemini_key)
-        expected = "AIzaSy...xDfGhI"
+        expected = "key-ref:" + credential_ref(gemini_key)[-12:]
         self.assertEqual(result, expected)
 
         # Test OpenAI API key
         # This value is a random generated string for testing
         openai_key = "sk-1234567890abcdef1234567890abcdef1234567890abcdef"
         result = redact_key_for_logging(openai_key)
-        expected = "sk-123...abcdef"
+        expected = "key-ref:" + credential_ref(openai_key)[-12:]
         self.assertEqual(result, expected)
 
     def test_short_key_handling(self):
         """Test handling of short keys"""
         short_key = "short"
         result = redact_key_for_logging(short_key)
-        self.assertEqual(result, "[SHORT_KEY]")
+        self.assertEqual(result, "[short-credential]")
 
         # Test exactly 12 characters (boundary case)
         boundary_key = "123456789012"
         result = redact_key_for_logging(boundary_key)
-        self.assertEqual(result, "[SHORT_KEY]")
+        self.assertEqual(result, "[short-credential]")
 
     def test_empty_and_none_keys(self):
         """Test handling of empty and None keys"""
         # Test empty string
         result = redact_key_for_logging("")
-        self.assertEqual(result, "[INVALID_KEY]")
+        self.assertEqual(result, "[no-credential]")
 
         # Test None
         result = redact_key_for_logging(None)
-        self.assertEqual(result, "[INVALID_KEY]")
+        self.assertEqual(result, "[no-credential]")
 
     def test_invalid_input_types(self):
         """Test handling of invalid input types"""
         # Test integer
         result = redact_key_for_logging(123)
-        self.assertEqual(result, "[INVALID_KEY]")
+        self.assertEqual(result, "[no-credential]")
 
         # Test list
         result = redact_key_for_logging(["key"])
-        self.assertEqual(result, "[INVALID_KEY]")
+        self.assertEqual(result, "[no-credential]")
 
         # Test dict
         result = redact_key_for_logging({"key": "value"})
-        self.assertEqual(result, "[INVALID_KEY]")
+        self.assertEqual(result, "[no-credential]")
 
     def test_boundary_cases(self):
         """Test boundary cases for key length"""
         # Test 13 characters (just above the threshold)
         key_13 = "1234567890123"
         result = redact_key_for_logging(key_13)
-        expected = "123456...890123"
+        expected = "key-ref:" + credential_ref(key_13)[-12:]
         self.assertEqual(result, expected)
 
         # Test very long key
         long_key = "a" * 100
         result = redact_key_for_logging(long_key)
-        expected = "aaaaaa...aaaaaa"
+        expected = "key-ref:" + credential_ref(long_key)[-12:]
         self.assertEqual(result, expected)
 
 
@@ -92,22 +93,22 @@ class TestAccessLogFormatter(unittest.TestCase):
             'POST /verify-key/AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI HTTP/1.1" 200'
         )
         result = self.formatter._redact_api_keys_in_message(log_message)
-        self.assertIn("AIzaSy...xDfGhI", result)
+        self.assertIn("[redacted]", result)
         self.assertNotIn("AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI", result)
 
     def test_openai_key_redaction_in_url(self):
         """Test redaction of OpenAI API keys in URLs"""
         log_message = 'GET /api/models?key=sk-1234567890abcdef1234567890abcdef1234567890abcdef HTTP/1.1" 200'
         result = self.formatter._redact_api_keys_in_message(log_message)
-        self.assertIn("sk-123...abcdef", result)
+        self.assertIn("[redacted]", result)
         self.assertNotIn("sk-1234567890abcdef1234567890abcdef1234567890abcdef", result)
 
     def test_multiple_keys_in_message(self):
         """Test redaction of multiple API keys in a single message"""
         log_message = "Request with keys: AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI and sk-1234567890abcdef1234567890abcdef1234567890abcdef"
         result = self.formatter._redact_api_keys_in_message(log_message)
-        self.assertIn("AIzaSy...xDfGhI", result)
-        self.assertIn("sk-123...abcdef", result)
+        self.assertIn("[redacted]", result)
+        self.assertIn("[redacted]", result)
         self.assertNotIn("AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI", result)
         self.assertNotIn("sk-1234567890abcdef1234567890abcdef1234567890abcdef", result)
 
@@ -156,7 +157,7 @@ class TestAccessLogFormatter(unittest.TestCase):
             return_value='2025-01-01 12:00:00 | INFO | POST /verify-key/AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI HTTP/1.1" 200',
         ):
             result = self.formatter.format(record)
-            self.assertIn("AIzaSy...xDfGhI", result)
+            self.assertIn("[redacted]", result)
             self.assertNotIn("AIzaSyDhKGfJ8xYzQwErTyUiOpLkMnBvCxDfGhI", result)
 
     def test_regex_patterns_compilation(self):
@@ -180,7 +181,7 @@ class TestAccessLogFormatter(unittest.TestCase):
             log_message = f"Request with key: {test_key}"
             result = self.formatter._redact_api_keys_in_message(log_message)
             self.assertNotIn(test_key, result)
-            self.assertIn("sk-", result)  # Should still contain the prefix
+            self.assertIn("[redacted]", result)
 
 
 if __name__ == "__main__":

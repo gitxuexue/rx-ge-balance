@@ -19,6 +19,7 @@ from fastapi import (
 from pydantic import BaseModel
 
 from app.core.security import require_admin_session
+from app.core.log_privacy import is_key_ref
 from app.log.logger import get_log_routes_logger
 from app.service.error_log import error_log_service
 
@@ -47,10 +48,10 @@ async def get_error_logs_api(
     limit: int = Query(10, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     key_search: Optional[str] = Query(
-        None, description="Search term for Gemini key (partial match)"
+        None, description="Full non-secret credential reference"
     ),
     error_search: Optional[str] = Query(
-        None, description="Search term for error type or log message"
+        None, description="Search term for operation type only"
     ),
     error_code_search: Optional[str] = Query(
         None, description="Search term for error code"
@@ -85,6 +86,8 @@ async def get_error_logs_api(
         ErrorLogListResponse: An object containing the list of logs (with error_code) and the total count.
     """
 
+    if key_search and not is_key_ref(key_search):
+        raise HTTPException(status_code=400, detail="Use the full credential reference")
     try:
         result = await error_log_service.process_get_error_logs(
             limit=limit,
@@ -102,11 +105,11 @@ async def get_error_logs_api(
 
         validated_logs = [ErrorLogListItem(**log) for log in logs_data]
         return ErrorLogListResponse(logs=validated_logs, total=total_count)
-    except Exception as e:
-        logger.exception(f"Failed to get error logs list: {str(e)}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to get error logs list: {str(e)}"
-        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Failed to get error logs list")
+        raise HTTPException(status_code=500, detail="Error log metadata unavailable") from None
 
 
 class ErrorLogDetailResponse(BaseModel):
@@ -137,16 +140,16 @@ async def get_error_log_detail_api(request: Request, log_id: int = Path(..., ge=
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        logger.exception(f"Failed to get error log details for ID {log_id}: {str(e)}")
+        logger.error("Failed to get error log details")
         raise HTTPException(
-            status_code=500, detail=f"Failed to get error log details: {str(e)}"
+            status_code=500, detail="Error log metadata unavailable"
         )
 
 
 @router.get("/errors/lookup", response_model=ErrorLogDetailResponse)
 async def lookup_error_log_by_info(
     request: Request,
-    gemini_key: str = Query(..., description="完整的 Gemini key"),
+    gemini_key: str = Query(..., description="完整凭据引用"),
     timestamp: datetime = Query(..., description="请求时间 (ISO8601)"),
     status_code: Optional[int] = Query(None, description="错误码 (可选)"),
     window_seconds: int = Query(
@@ -157,6 +160,8 @@ async def lookup_error_log_by_info(
     通过 key / 错误码 / 时间窗口 查找最匹配的一条错误日志详情。
     """
 
+    if not is_key_ref(gemini_key):
+        raise HTTPException(status_code=400, detail="Use the full credential reference")
     try:
         detail = await error_log_service.process_find_error_log_by_info(
             gemini_key=gemini_key,
@@ -170,9 +175,7 @@ async def lookup_error_log_by_info(
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        logger.exception(
-            f"Failed to lookup error log by info for key=***{gemini_key[-4:] if gemini_key else ''}: {str(e)}"
-        )
+        logger.error("Failed to look up error metadata")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -198,7 +201,7 @@ async def delete_error_logs_bulk_api(
         )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except Exception as e:
-        logger.exception(f"Error bulk deleting error logs with IDs {log_ids}: {str(e)}")
+        logger.error("Database or log operation failed")
         raise HTTPException(
             status_code=500, detail="Internal server error during bulk deletion"
         )
@@ -216,7 +219,7 @@ async def delete_all_error_logs_api(request: Request):
         # No body needed for 204 response
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except Exception as e:
-        logger.exception(f"Error deleting all error logs: {str(e)}")
+        logger.error("Database or log operation failed")
         raise HTTPException(
             status_code=500, detail="Internal server error during deletion of all logs"
         )
@@ -240,7 +243,7 @@ async def delete_error_log_api(request: Request, log_id: int = Path(..., ge=1)):
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        logger.exception(f"Error deleting error log with ID {log_id}: {str(e)}")
+        logger.error("Database or log operation failed")
         raise HTTPException(
             status_code=500, detail="Internal server error during deletion"
         )

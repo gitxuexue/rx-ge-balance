@@ -31,6 +31,7 @@ python flightdeck.py
 | 图片输入 | 聊天转换支持有大小限制的 PNG、JPEG、WebP 内联数据，不由网关下载远程图片 |
 | 文件资源 | 原生 Gemini 文件接口与文件引用强制按客户端隔离；可恢复上传使用不透明会话 |
 | 管理后台 | 管理与客户端身份分离、限时服务端会话、同源修改保护 |
+| 诊断记录 | 凭据编号、规范化状态与耗时；不保留请求正文 |
 | 启动检查 | 区分进程存活与核心服务就绪 |
 | 协议层 | 继承 Gemini、OpenAI 兼容及 Vertex Express 聊天适配器，并加入针对性回归验证 |
 
@@ -41,6 +42,10 @@ python flightdeck.py
 ## 管理后台与客户端
 
 真实网关须分别配置独立强随机值：`AUTH_TOKEN` 仅供管理后台，`ALLOWED_TOKENS` 仅供普通 API 客户端；空白或共用的管理令牌不予登录。旧数据库若为共用或空管理令牌，可配置独立的启动环境令牌恢复；已有独立数据库管理令牌仍优先。管理页采用服务端限时会话，退出立即撤销，轮换令牌使其他会话失效；配置接口不再回显管理令牌。原生密钥验证和重置需要管理员会话，单项操作改用 JSON 请求体，不再把密钥放进 URL。管理修改仅允许同源，默认关闭 CORS，可在启动环境配置明确的 `API_CORS_ORIGINS`，不开放跨域 Cookie。单进程运行；非本机环境请使用 HTTPS 与可信反代。供应商密钥及历史数据库仍需受限保管。
+
+## 轻量诊断记录
+
+新增请求和错误日志只保存稳定的 SHA-256 凭据编号（`rx-key-v1:…`）、有限模型及操作标签、状态和耗时，不保存可复用的密钥、原始错误和请求正文。历史日志按同一元数据契约展示，不查询旧请求文本和错误原文，也不改动历史数据库；完整编号可用于搜索，仍在配置中的旧密钥可关联历史记录。统计和删除操作不会在 URL 中传递原始密钥；管理员可用编号进行验证、删除和查看用量，关注列表复制的是编号。数据库错误显示不可用，而不是伪装成零次调用。历史明文与运行所需供应商密钥仍需受限保管，编号不是加密。
 
 ## 轻量工程结构
 
@@ -53,10 +58,10 @@ python flightdeck.py
                               供应商适配器
 ```
 
-安装 FastAPI、HTTPX 与 python-multipart 后，可运行针对性测试：
+FastAPI、HTTPX、python-multipart 支撑轻量回归；安装 SQLAlchemy、databases、aiosqlite 可运行临时真实 SQLite 契约，Jinja2 用于真实模板渲染：
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary tests.test_rx_log_privacy tests.test_key_redaction -v
 ```
 
 离线飞行台可以单独体验。真实网关仍在开发中，其余外部 URL 路径、历史及供应商密钥存储、真实供应商/SDK 集成、取消机制和完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。

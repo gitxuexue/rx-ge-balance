@@ -3,17 +3,19 @@
 """
 
 import asyncio
-import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Union
 
 from sqlalchemy import asc, delete, desc, func, insert, select, update
+from fastapi import HTTPException
 
 from app.database.connection import database
 from app.core.file_access import owner_candidates
+from app.config.config import settings
+from app.core.log_privacy import (credential_ref, configured_provider_keys, is_key_ref, lookup_aliases,
+    safe_error_record, safe_error_type, safe_latency, safe_model, safe_status, status_summary, operation_types_matching, stored_ref)
 from app.database.models import ErrorLog, FileRecord, FileState, RequestLog, Settings
 from app.log.logger import get_database_logger
-from app.utils.helpers import redact_key_for_logging
 
 logger = get_database_logger()
 
@@ -30,7 +32,7 @@ async def get_all_settings() -> List[Dict[str, Any]]:
         result = await database.fetch_all(query)
         return [dict(row) for row in result]
     except Exception as e:
-        logger.error(f"Failed to get all settings: {str(e)}")
+        logger.error("Failed to get all settings")
         raise
 
 
@@ -49,7 +51,7 @@ async def get_setting(key: str) -> Optional[Dict[str, Any]]:
         result = await database.fetch_one(query)
         return dict(result) if result else None
     except Exception as e:
-        logger.error(f"Failed to get setting {key}: {str(e)}")
+        logger.error("Failed to get setting")
         raise
 
 
@@ -98,7 +100,7 @@ async def update_setting(
             logger.info(f"Inserted setting: {key}")
             return True
     except Exception as e:
-        logger.error(f"Failed to update setting {key}: {str(e)}")
+        logger.error("Failed to update setting")
         return False
 
 
@@ -116,272 +118,142 @@ async def add_error_log(
 
     Args:
         gemini_key: Gemini API密钥
-        error_log: 错误日志
-        error_code: 错误代码 (例如 HTTP 状态码)
-        request_msg: 请求消息
+        error_log: 旧接口兼容参数，原始内容永不存储
+        error_code: 规范化 HTTP 状态码
+        request_msg: 旧接口兼容参数，永不存储
 
     Returns:
         bool: 是否添加成功
     """
     try:
-        if request_msg is None:
-            request_msg_json = None
-        else:
-            # 如果request_msg是字典，则转换为JSON字符串
-            if isinstance(request_msg, dict):
-                request_msg_json = request_msg
-            elif isinstance(request_msg, str):
-                try:
-                    request_msg_json = json.loads(request_msg)
-                except json.JSONDecodeError:
-                    request_msg_json = {"message": request_msg}
-            else:
-                request_msg_json = None
-
-        # 插入错误日志
+        code = safe_status(error_code)
         query = insert(ErrorLog).values(
-            gemini_key=gemini_key,
-            error_type=error_type,
-            error_log=error_log,
-            model_name=model_name,
-            error_code=error_code,
-            request_msg=request_msg_json,
-            request_time=(request_datetime if request_datetime else datetime.now()),
+            gemini_key=credential_ref(gemini_key),
+            error_type=safe_error_type(error_type),
+            error_log=status_summary(code),
+            model_name=safe_model(model_name, settings),
+            error_code=code,
+            request_msg=None,
+            request_time=request_datetime if request_datetime else datetime.now(),
         )
         await database.execute(query)
-        logger.info(f"Added error log for key: {redact_key_for_logging(gemini_key)}")
         return True
-    except Exception as e:
-        logger.error(f"Failed to add error log: {str(e)}")
+    except Exception:
+        logger.error("Failed to add error log")
         return False
 
 
+def _error_log_metadata():
+    # Deliberately never SELECT historical raw request_msg/error_log.
+    return select(ErrorLog.id, ErrorLog.gemini_key, ErrorLog.model_name,
+                  ErrorLog.error_type, ErrorLog.error_code, ErrorLog.request_time)
+
+
+def _error_filters(query, key_search, error_search, error_code_search, start_date, end_date):
+    if key_search:
+        if not is_key_ref(key_search):
+            raise HTTPException(status_code=400, detail="Use the full credential reference")
+        query = query.where(ErrorLog.gemini_key.in_(lookup_aliases(key_search, configured_provider_keys(settings))))
+    if error_search:
+        # Only fixed operation labels, not historical error bodies.
+        query = query.where(ErrorLog.error_type.in_(operation_types_matching(error_search[:50])))
+    if start_date:
+        query = query.where(ErrorLog.request_time >= start_date)
+    if end_date:
+        query = query.where(ErrorLog.request_time < end_date)
+    if error_code_search:
+        try:
+            code = int(error_code_search)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid status code") from None
+        if safe_status(code) is None:
+            raise HTTPException(status_code=400, detail="Invalid status code")
+        query = query.where(ErrorLog.error_code == code)
+    return query
+
+
 async def get_error_logs(
-    limit: int = 20,
-    offset: int = 0,
-    key_search: Optional[str] = None,
-    error_search: Optional[str] = None,
-    error_code_search: Optional[str] = None,
-    start_date: Optional[datetime] = None,
-    end_date: Optional[datetime] = None,
-    sort_by: str = "id",
-    sort_order: str = "desc",
+    limit: int = 20, offset: int = 0, key_search: Optional[str] = None,
+    error_search: Optional[str] = None, error_code_search: Optional[str] = None,
+    start_date: Optional[datetime] = None, end_date: Optional[datetime] = None,
+    sort_by: str = "id", sort_order: str = "desc",
 ) -> List[Dict[str, Any]]:
-    """
-    获取错误日志，支持搜索、日期过滤和排序
-
-    Args:
-        limit (int): 限制数量
-        offset (int): 偏移量
-        key_search (Optional[str]): Gemini密钥搜索词 (模糊匹配)
-        error_search (Optional[str]): 错误类型或日志内容搜索词 (模糊匹配)
-        error_code_search (Optional[str]): 错误码搜索词 (精确匹配)
-        start_date (Optional[datetime]): 开始日期时间
-        end_date (Optional[datetime]): 结束日期时间
-        sort_by (str): 排序字段 (例如 'id', 'request_time')
-        sort_order (str): 排序顺序 ('asc' or 'desc')
-
-    Returns:
-        List[Dict[str, Any]]: 错误日志列表
-    """
     try:
-        query = select(
-            ErrorLog.id,
-            ErrorLog.gemini_key,
-            ErrorLog.model_name,
-            ErrorLog.error_type,
-            ErrorLog.error_log,
-            ErrorLog.error_code,
-            ErrorLog.request_time,
-        )
-
-        if key_search:
-            query = query.where(ErrorLog.gemini_key.ilike(f"%{key_search}%"))
-        if error_search:
-            query = query.where(
-                (ErrorLog.error_type.ilike(f"%{error_search}%"))
-                | (ErrorLog.error_log.ilike(f"%{error_search}%"))
-            )
-        if start_date:
-            query = query.where(ErrorLog.request_time >= start_date)
-        if end_date:
-            query = query.where(ErrorLog.request_time < end_date)
-        if error_code_search:
-            try:
-                error_code_int = int(error_code_search)
-                query = query.where(ErrorLog.error_code == error_code_int)
-            except ValueError:
-                logger.warning(
-                    f"Invalid format for error_code_search: '{error_code_search}'. Expected an integer. Skipping error code filter."
-                )
-
-        sort_column = getattr(ErrorLog, sort_by, ErrorLog.id)
-        if sort_order.lower() == "asc":
-            query = query.order_by(asc(sort_column))
-        else:
-            query = query.order_by(desc(sort_column))
-
-        query = query.limit(limit).offset(offset)
-
-        result = await database.fetch_all(query)
-        return [dict(row) for row in result]
-    except Exception as e:
-        logger.exception(f"Failed to get error logs with filters: {str(e)}")
+        query = _error_filters(_error_log_metadata(), key_search, error_search, error_code_search, start_date, end_date)
+        columns = {
+            "id": ErrorLog.id, "request_time": ErrorLog.request_time,
+            "error_code": ErrorLog.error_code, "error_type": ErrorLog.error_type,
+            "model_name": ErrorLog.model_name,
+        }
+        column = columns.get(sort_by, ErrorLog.id)
+        query = query.order_by(asc(column) if sort_order.lower() == "asc" else desc(column))
+        rows = await database.fetch_all(query.limit(limit).offset(offset))
+        return [safe_error_record(dict(row), settings) for row in rows]
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Failed to get error log metadata")
         raise
 
 
 async def get_error_logs_count(
-    key_search: Optional[str] = None,
-    error_search: Optional[str] = None,
-    error_code_search: Optional[str] = None,
-    start_date: Optional[datetime] = None,
+    key_search: Optional[str] = None, error_search: Optional[str] = None,
+    error_code_search: Optional[str] = None, start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
 ) -> int:
-    """
-    获取符合条件的错误日志总数
-
-    Args:
-        key_search (Optional[str]): Gemini密钥搜索词 (模糊匹配)
-        error_search (Optional[str]): 错误类型或日志内容搜索词 (模糊匹配)
-        error_code_search (Optional[str]): 错误码搜索词 (精确匹配)
-        start_date (Optional[datetime]): 开始日期时间
-        end_date (Optional[datetime]): 结束日期时间
-
-    Returns:
-        int: 日志总数
-    """
     try:
-        query = select(func.count()).select_from(ErrorLog)
-
-        if key_search:
-            query = query.where(ErrorLog.gemini_key.ilike(f"%{key_search}%"))
-        if error_search:
-            query = query.where(
-                (ErrorLog.error_type.ilike(f"%{error_search}%"))
-                | (ErrorLog.error_log.ilike(f"%{error_search}%"))
-            )
-        if start_date:
-            query = query.where(ErrorLog.request_time >= start_date)
-        if end_date:
-            query = query.where(ErrorLog.request_time < end_date)
-        if error_code_search:
-            try:
-                error_code_int = int(error_code_search)
-                query = query.where(ErrorLog.error_code == error_code_int)
-            except ValueError:
-                logger.warning(
-                    f"Invalid format for error_code_search in count: '{error_code_search}'. Expected an integer. Skipping error code filter."
-                )
-
-        count_result = await database.fetch_one(query)
-        return count_result[0] if count_result else 0
-    except Exception as e:
-        logger.exception(f"Failed to count error logs with filters: {str(e)}")
-        raise
-
-
-# 新增函数：获取单条错误日志详情
-async def get_error_log_details(log_id: int) -> Optional[Dict[str, Any]]:
-    """
-    根据 ID 获取单个错误日志的详细信息
-
-    Args:
-        log_id (int): 错误日志的 ID
-
-    Returns:
-        Optional[Dict[str, Any]]: 包含日志详细信息的字典，如果未找到则返回 None
-    """
-    try:
-        query = select(ErrorLog).where(ErrorLog.id == log_id)
+        query = _error_filters(select(func.count()).select_from(ErrorLog), key_search,
+                               error_search, error_code_search, start_date, end_date)
         result = await database.fetch_one(query)
-        if result:
-            # 将 request_msg (JSONB) 转换为字符串以便在 API 中返回
-            log_dict = dict(result)
-            if "request_msg" in log_dict and log_dict["request_msg"] is not None:
-                # 确保即使是 None 或非 JSON 数据也能处理
-                try:
-                    log_dict["request_msg"] = json.dumps(
-                        log_dict["request_msg"], ensure_ascii=False, indent=2
-                    )
-                except TypeError:
-                    log_dict["request_msg"] = str(log_dict["request_msg"])
-            return log_dict
-        else:
-            return None
-    except Exception as e:
-        logger.exception(f"Failed to get error log details for ID {log_id}: {str(e)}")
+        return result[0] if result else 0
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Failed to count error logs")
         raise
 
 
-# 新增函数：通过 gemini_key / error_code / 时间窗口 查找最接近的错误日志
+async def get_error_log_details(log_id: int) -> Optional[Dict[str, Any]]:
+    try:
+        row = await database.fetch_one(_error_log_metadata().where(ErrorLog.id == log_id))
+        return safe_error_record(dict(row), settings) if row else None
+    except Exception:
+        logger.error("Failed to get error log details")
+        raise
+
+
 async def find_error_log_by_info(
-    gemini_key: str,
-    timestamp: datetime,
-    status_code: Optional[int] = None,
+    gemini_key: str, timestamp: datetime, status_code: Optional[int] = None,
     window_seconds: int = 1,
 ) -> Optional[Dict[str, Any]]:
-    """
-    在给定时间窗口内，根据 gemini_key（精确匹配）及可选的 status_code 查找最接近 timestamp 的错误日志。
-
-    假设错误日志的 error_code 存储的是 HTTP 状态码或等价错误码。
-
-    Args:
-        gemini_key: 完整的 Gemini key 字符串。
-        timestamp: 目标时间（UTC 或本地，与存储一致）。
-        status_code: 可选的错误码，若提供则优先匹配该错误码。
-        window_seconds: 允许的时间偏差窗口，单位秒，默认为 1 秒。
-
-    Returns:
-        Optional[Dict[str, Any]]: 最匹配的一条错误日志的完整详情（字段与 get_error_log_details 一致），若未找到则返回 None。
-    """
+    """Find matching metadata by reference; do not fall back to a different status."""
+    aliases = lookup_aliases(gemini_key, configured_provider_keys(settings))
+    if not aliases:
+        raise HTTPException(status_code=400, detail="Use the full credential reference")
     try:
-        start_time = timestamp - timedelta(seconds=window_seconds)
-        end_time = timestamp + timedelta(seconds=window_seconds)
-
-        base_query = select(ErrorLog).where(
-            ErrorLog.gemini_key == gemini_key,
-            ErrorLog.request_time >= start_time,
-            ErrorLog.request_time <= end_time,
+        # DB stores naive timestamps in the gateway's local timezone.
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.astimezone().replace(tzinfo=None)
+        query = _error_log_metadata().where(
+            ErrorLog.gemini_key.in_(aliases),
+            ErrorLog.request_time >= timestamp - timedelta(seconds=window_seconds),
+            ErrorLog.request_time <= timestamp + timedelta(seconds=window_seconds),
         )
-
-        # 若提供了状态码，先尝试按状态码过滤
         if status_code is not None:
-            query = base_query.where(ErrorLog.error_code == status_code).order_by(
-                ErrorLog.request_time.desc()
-            )
-            candidates = await database.fetch_all(query)
-            if not candidates:
-                # 回退：不按状态码，仅按时间窗口
-                query2 = base_query.order_by(ErrorLog.request_time.desc())
-                candidates = await database.fetch_all(query2)
-        else:
-            query = base_query.order_by(ErrorLog.request_time.desc())
-            candidates = await database.fetch_all(query)
-
+            query = query.where(ErrorLog.error_code == status_code)
+        before = await database.fetch_one(
+            query.where(ErrorLog.request_time <= timestamp).order_by(ErrorLog.request_time.desc()).limit(1)
+        )
+        after = await database.fetch_one(
+            query.where(ErrorLog.request_time >= timestamp).order_by(ErrorLog.request_time.asc()).limit(1)
+        )
+        candidates = [row for row in (before, after) if row and stored_ref(row["gemini_key"]) == gemini_key]
         if not candidates:
             return None
-
-        # 在 Python 中选择与 timestamp 最接近的一条
-        def _to_dict(row: Any) -> Dict[str, Any]:
-            d = dict(row)
-            if "request_msg" in d and d["request_msg"] is not None:
-                try:
-                    d["request_msg"] = json.dumps(
-                        d["request_msg"], ensure_ascii=False, indent=2
-                    )
-                except TypeError:
-                    d["request_msg"] = str(d["request_msg"])
-            return d
-
-        best = min(
-            candidates,
-            key=lambda r: abs((r["request_time"] - timestamp).total_seconds()),
-        )
-        return _to_dict(best)
-    except Exception as e:
-        logger.exception(
-            f"Failed to find error log by info (key=***{gemini_key[-4:] if gemini_key else ''}, code={status_code}, ts={timestamp}, window={window_seconds}s): {str(e)}"
-        )
+        best = min(candidates, key=lambda row: abs((row["request_time"].replace(tzinfo=None) - timestamp).total_seconds()))
+        return safe_error_record(dict(best), settings)
+    except Exception:
+        logger.error("Failed to find error log metadata")
         raise
 
 
@@ -412,9 +284,7 @@ async def delete_error_logs_by_ids(log_ids: List[int]) -> int:
         return len(log_ids)  # 返回尝试删除的数量
     except Exception as e:
         # 数据库连接或执行错误
-        logger.error(
-            f"Error during bulk deletion of error logs {log_ids}: {e}", exc_info=True
-        )
+        logger.error("Database or log operation failed")
         raise
 
 
@@ -445,7 +315,7 @@ async def delete_error_log_by_id(log_id: int) -> bool:
         logger.info(f"Successfully deleted error log with ID: {log_id}")
         return True
     except Exception as e:
-        logger.error(f"Error deleting error log with ID {log_id}: {e}", exc_info=True)
+        logger.error("Database or log operation failed")
         raise
 
 
@@ -492,9 +362,7 @@ async def delete_all_error_logs() -> int:
         )
         return total_deleted_count
     except Exception as e:
-        logger.error(
-            f"Failed to delete all error logs in batches: {str(e)}", exc_info=True
-        )
+        logger.error("Database or log operation failed")
         raise
 
 
@@ -526,16 +394,16 @@ async def add_request_log(
 
         query = insert(RequestLog).values(
             request_time=log_time,
-            model_name=model_name,
-            api_key=api_key,
-            is_success=is_success,
-            status_code=status_code,
-            latency_ms=latency_ms,
+            model_name=safe_model(model_name, settings),
+            api_key=credential_ref(api_key),
+            is_success=is_success is True,
+            status_code=safe_status(status_code),
+            latency_ms=safe_latency(latency_ms),
         )
         await database.execute(query)
         return True
     except Exception as e:
-        logger.error(f"Failed to add request log: {str(e)}")
+        logger.error("Failed to add request log")
         return False
 
 

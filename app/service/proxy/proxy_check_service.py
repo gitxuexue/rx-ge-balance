@@ -50,7 +50,7 @@ class ProxyCheckService:
             result = self._cache[proxy]
             # Check if cache is expired
             if time.time() - result.checked_at < self.CACHE_DURATION:
-                logger.debug(f"Using cached proxy check result: {proxy}")
+                logger.debug("Using cached proxy check result")
                 return result
             else:
                 # Remove expired cache
@@ -92,7 +92,7 @@ class ProxyCheckService:
         # Perform check
         start_time = time.time()
         try:
-            logger.info(f"Starting proxy check: {proxy}")
+            logger.info("Starting proxy check")
             
             timeout = httpx.Timeout(self.TIMEOUT_SECONDS, read=self.TIMEOUT_SECONDS)
             async with httpx.AsyncClient(timeout=timeout, proxy=proxy) as client:
@@ -111,7 +111,7 @@ class ProxyCheckService:
                 checked_at=time.time()
             )
             
-            logger.info(f"Proxy check completed: {proxy}, available: {is_available}, response_time: {response_time:.3f}s")
+            logger.info("Proxy check completed; available=%s", is_available)
             
         except asyncio.TimeoutError:
             result = ProxyCheckResult(
@@ -120,16 +120,16 @@ class ProxyCheckService:
                 error_message="Connection timeout",
                 checked_at=time.time()
             )
-            logger.warning(f"Proxy check timeout: {proxy}")
+            logger.warning("Proxy check timeout")
             
         except Exception as e:
             result = ProxyCheckResult(
                 proxy=proxy,
                 is_available=False,
-                error_message=str(e),
+                error_message="Proxy connection failed",
                 checked_at=time.time()
             )
-            logger.error(f"Proxy check failed: {proxy}, error: {str(e)}")
+            logger.error("Proxy check failed")
         
         # Cache result
         self._cache_result(result)
@@ -172,11 +172,11 @@ class ProxyCheckService:
         final_results = []
         for i, result in enumerate(results):
             if isinstance(result, Exception):
-                logger.error(f"Proxy check task exception: {proxies[i]}, error: {str(result)}")
+                logger.error("Proxy check task failed")
                 final_results.append(ProxyCheckResult(
                     proxy=proxies[i],
                     is_available=False,
-                    error_message=f"Check task exception: {str(result)}",
+                    error_message="Proxy check failed",
                     checked_at=time.time()
                 ))
             else:

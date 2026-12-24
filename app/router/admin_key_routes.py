@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.config.config import settings
 from app.core.constants import API_VERSION
 from app.core.security import require_admin_session
+from app.core.log_privacy import resolve_configured_key
 from app.domain.gemini_models import GeminiContent, GeminiRequest
 from app.handler.error_handler import safe_failure
 from app.router.gemini_routes import get_chat_service, get_key_manager
@@ -31,18 +32,23 @@ def _configured_keys():
 
 
 def _validate_keys(keys):
-    # Validate the entire batch before operating on the first credential.
+    # Resolve public telemetry references to configured keys only inside admin operations.
     configured = _configured_keys()
-    unique = list(dict.fromkeys(keys))
-    if not unique or any(key not in configured for key in unique):
+    resolved = {}
+    for label in keys:
+        key = resolve_configured_key(label, configured)
+        if key is None:
+            raise HTTPException(status_code=404, detail="Configured key not found")
+        resolved.setdefault(key, label)
+    if not resolved:
         raise HTTPException(status_code=404, detail="Configured key not found")
-    return unique
+    return [(label, key) for key, label in resolved.items()]
 
 
 @router.post("/reset-fail-count")
 async def reset_key_fail_count(request: KeyRequest, key_manager: KeyManager = Depends(get_key_manager)):
-    _validate_keys([request.key])
-    if not await key_manager.reset_key_failure_count(request.key):
+    _, key = _validate_keys([request.key])[0]
+    if not await key_manager.reset_key_failure_count(key):
         raise HTTPException(status_code=404, detail="Configured key not found")
     return {"success": True, "message": "Failure count reset"}
 
@@ -51,7 +57,7 @@ async def reset_key_fail_count(request: KeyRequest, key_manager: KeyManager = De
 async def reset_selected_key_fail_counts(request: KeyBatchRequest, key_manager: KeyManager = Depends(get_key_manager)):
     keys = _validate_keys(request.keys)
     reset_count = 0
-    for key in keys:
+    for _, key in keys:
         if await key_manager.reset_key_failure_count(key):
             reset_count += 1
     return {"success": reset_count == len(keys), "reset_count": reset_count, "message": "Failure counts reset"}
@@ -91,8 +97,8 @@ async def _verify_one(key, chat_service, key_manager):
 @router.post("/verify-key")
 async def verify_key(request: KeyRequest, chat_service: GeminiChatService = Depends(get_chat_service),
                      key_manager: KeyManager = Depends(get_key_manager)):
-    _validate_keys([request.key])
-    failure = await _verify_one(request.key, chat_service, key_manager)
+    _, key = _validate_keys([request.key])[0]
+    failure = await _verify_one(key, chat_service, key_manager)
     if failure:
         return {"status": "invalid" if failure["error_code"] in (401, 403) else "unverified",
                 "error": failure["error_message"], "error_code": failure["error_code"]}
@@ -105,11 +111,11 @@ async def verify_selected_keys(request: KeyBatchRequest, chat_service: GeminiCha
     keys = _validate_keys(request.keys)
     successful, failed = [], {}
     # Bounded sequential calls: avoid an uncontrolled provider request burst.
-    for key in keys:
+    for label, key in keys:
         failure = await _verify_one(key, chat_service, key_manager)
         if failure:
-            failed[key] = failure
+            failed[label] = failure
         else:
-            successful.append(key)
+            successful.append(label)
     return {"success": True, "message": "Key verification finished", "successful_keys": successful,
             "failed_keys": failed, "valid_count": len(successful), "invalid_count": len(failed)}
