@@ -4,10 +4,14 @@ import asyncio
 import datetime
 import json
 import time
+import uuid
+from contextlib import aclosing, suppress
+import anyio
 from copy import deepcopy
 from typing import Any, AsyncGenerator, Dict, List, Optional, Union
 
-from app.handler.error_handler import safe_failure
+from app.handler.error_handler import ProviderFailure, safe_failure, record_stream_terminal
+from app.core.provider_stream import gemini_prompt_blocked, map_openai_finish
 from app.config.config import settings
 from app.core.constants import GEMINI_2_FLASH_EXP_SAFETY_SETTINGS
 from app.database.services import (
@@ -256,7 +260,7 @@ class OpenAIChatService:
     def __init__(self, base_url: str, key_manager: KeyManager = None):
         self.message_converter = OpenAIMessageConverter()
         self.response_handler = OpenAIResponseHandler(config=None)
-        self.api_client = GeminiApiClient(base_url, settings.TIME_OUT)
+        self.api_client = GeminiApiClient(base_url, settings.TIME_OUT, key_manager=key_manager, pool="gemini")
         self.key_manager = key_manager
         self.image_create_service = ImageCreateService()
 
@@ -308,34 +312,18 @@ class OpenAIChatService:
         try:
             response = await self.api_client.generate_content(payload, model, api_key)
             usage_metadata = response.get("usageMetadata", {})
+            result = self.response_handler.handle_response(
+                response, model, stream=False, finish_reason=None, usage_metadata=usage_metadata
+            )
+            result = map_openai_finish(response, result, set())
+            if gemini_prompt_blocked(response):
+                result["choices"][0]["message"] = {"role": "assistant", "content": None}
+                result["choices"][0].pop("delta", None)
+            if not result.get("choices") or any(not choice.get("finish_reason") for choice in result["choices"]):
+                raise ProviderFailure(502)
             is_success = True
             status_code = 200
-
-            # 尝试处理响应，捕获可能的响应处理异常
-            try:
-                result = self.response_handler.handle_response(
-                    response,
-                    model,
-                    stream=False,
-                    finish_reason="stop",
-                    usage_metadata=usage_metadata,
-                )
-                return result
-            except Exception as response_error:
-                logger.error(
-                    f"Response processing failed for model {model}: {str(response_error)}"
-                )
-
-                # 记录详细的错误信息
-                if "parts" in str(response_error):
-                    logger.error("Response structure issue - missing or invalid parts")
-                    if response.get("candidates"):
-                        candidate = response["candidates"][0]
-                        content = candidate.get("content", {})
-                        logger.error("Unexpected content structure")
-
-                # 重新抛出异常
-                raise response_error
+            return result
 
         except Exception as e:
             is_success = False
@@ -383,114 +371,68 @@ class OpenAIChatService:
     async def _fake_stream_logic_impl(
         self, model: str, payload: Dict[str, Any], api_key: str
     ) -> AsyncGenerator[str, None]:
-        """处理伪流式 (fake stream) 的核心逻辑"""
-        logger.info(
-            f"Fake streaming enabled for model: {model}. Calling non-streaming endpoint."
-        )
-
-        api_response_task = asyncio.create_task(
-            self.api_client.generate_content(payload, model, api_key)
-        )
-
-        i = 0
+        """One non-streaming upstream request with neutral heartbeat frames."""
+        task = asyncio.create_task(self.api_client.generate_content(payload, model, api_key))
+        completion_id = f"chatcmpl-{uuid.uuid4()}"
+        created = int(time.time())
         try:
-            while not api_response_task.done():
-                i = i + 1
-                """定期发送空数据以保持连接"""
-                if i >= settings.FAKE_STREAM_EMPTY_DATA_INTERVAL_SECONDS:
-                    i = 0
-                    empty_chunk = self.response_handler.handle_response(
-                        {},
-                        model,
-                        stream=True,
-                        finish_reason="stop",
-                        usage_metadata=None,
-                    )
-                    yield f"data: {json.dumps(empty_chunk)}\n\n"
-                    logger.debug("Sent empty data chunk for fake stream heartbeat.")
-                await asyncio.sleep(1)
+            interval = max(1, min(60, settings.FAKE_STREAM_EMPTY_DATA_INTERVAL_SECONDS))
+            while not task.done():
+                done, _ = await asyncio.wait({task}, timeout=interval)
+                if not done:
+                    heartbeat = {"id": completion_id, "object": "chat.completion.chunk",
+                                 "created": created, "model": model, "choices": []}
+                    yield f"data: {json.dumps(heartbeat)}\n\n"
+            response = task.result()
+            if not isinstance(response, dict) or (not response.get("candidates") and not gemini_prompt_blocked(response)):
+                raise ProviderFailure(502)
+            translated = self.response_handler.handle_response(
+                response, model, stream=True, finish_reason=None, usage_metadata=response.get("usageMetadata")
+            )
+            map_openai_finish(response, translated, set())
+            if not translated.get("choices") or any(not choice.get("finish_reason") for choice in translated["choices"]):
+                raise ProviderFailure(502)
+            translated.update(id=completion_id, created=created)
+            yield f"data: {json.dumps(translated)}\n\n"
         finally:
-            response = await api_response_task
-
-        if response and response.get("candidates"):
-            response = self.response_handler.handle_response(
-                response,
-                model,
-                stream=True,
-                finish_reason="stop",
-                usage_metadata=response.get("usageMetadata", {}),
-            )
-            yield f"data: {json.dumps(response)}\n\n"
-            logger.info(f"Sent full response content for fake stream: {model}")
-        else:
-            error_message = "Failed to get response from model"
-            if response and isinstance(response, dict) and response.get("error"):
-                error_details = response.get("error")
-                if isinstance(error_details, dict):
-                    error_message = error_details.get("message", error_message)
-
-            logger.error(
-                f"No candidates or error in response for fake stream model {model}: {response}"
-            )
-            error_chunk = self.response_handler.handle_response(
-                {}, model, stream=True, finish_reason="stop", usage_metadata=None
-            )
-            yield f"data: {json.dumps(error_chunk)}\n\n"
+            if not task.done():
+                task.cancel()
+            with anyio.move_on_after(3, shield=True):
+                with suppress(asyncio.CancelledError, Exception):
+                    await task
 
     async def _real_stream_logic_impl(
         self, model: str, payload: Dict[str, Any], api_key: str
     ) -> AsyncGenerator[str, None]:
-        """处理真实流式 (real stream) 的核心逻辑"""
-        tool_call_flag = False
-        usage_metadata = None
-        async for line in self.api_client.stream_generate_content(
-            payload, model, api_key
-        ):
-            if line.startswith("data:"):
-                chunk_str = line[6:]
-                if not chunk_str or chunk_str.isspace():
-                    logger.debug(
-                        f"Received empty data line for model {model}, skipping."
-                    )
+        """Translate each verified Gemini event without inventing finish reasons or replaying."""
+        tool_indices = set()
+        completion_id = f"chatcmpl-{uuid.uuid4()}"
+        created = int(time.time())
+        async with aclosing(self.api_client.stream_generate_content(payload, model, api_key)) as upstream:
+            async for line in upstream:
+                if not line.startswith("data:"):
                     continue
-                try:
-                    chunk = json.loads(chunk_str)
-                    usage_metadata = chunk.get("usageMetadata", {})
-                except json.JSONDecodeError:
-                    logger.error(
-                        f"Failed to decode JSON from stream for model {model}: {chunk_str}"
-                    )
-                    continue
-                openai_chunk = self.response_handler.handle_response(
-                    chunk,
-                    model,
-                    stream=True,
-                    finish_reason=None,
-                    usage_metadata=usage_metadata,
+                chunk = json.loads(line[5:].strip())
+                translated = self.response_handler.handle_response(
+                    chunk, model, stream=True, finish_reason=None, usage_metadata=chunk.get("usageMetadata")
                 )
-                if openai_chunk:
-                    text = self._extract_text_from_openai_chunk(openai_chunk)
-                    if text and settings.STREAM_OPTIMIZER_ENABLED:
-                        async for (
-                            optimized_chunk_data
-                        ) in openai_optimizer.optimize_stream_output(
-                            text,
-                            lambda t: self._create_char_openai_chunk(openai_chunk, t),
-                            lambda c: f"data: {json.dumps(c)}\n\n",
-                        ):
-                            yield optimized_chunk_data
-                    else:
-                        if openai_chunk.get("choices") and openai_chunk["choices"][
-                            0
-                        ].get("delta", {}).get("tool_calls"):
-                            tool_call_flag = True
-
-                        yield f"data: {json.dumps(openai_chunk)}\n\n"
-
-        if tool_call_flag:
-            yield f"data: {json.dumps(self.response_handler.handle_response({}, model, stream=True, finish_reason='tool_calls', usage_metadata=usage_metadata))}\n\n"
-        else:
-            yield f"data: {json.dumps(self.response_handler.handle_response({}, model, stream=True, finish_reason='stop', usage_metadata=usage_metadata))}\n\n"
+                translated = map_openai_finish(chunk, translated, tool_indices)
+                translated.update(id=completion_id, created=created)
+                choices = translated.get("choices", [])
+                delta = choices[0].get("delta", {}) if len(choices) == 1 else {}
+                text = delta.get("content")
+                # Do not split a terminal event, tool event, reasoning, or multi-candidate response.
+                if (isinstance(text, str) and text and settings.STREAM_OPTIMIZER_ENABLED
+                        and not choices[0].get("finish_reason") and not delta.get("tool_calls")
+                        and not delta.get("reasoning_content") and not translated.get("usage")):
+                    async with aclosing(openai_optimizer.optimize_stream_output(
+                        text, lambda t: self._create_char_openai_chunk(translated, t),
+                        lambda c: f"data: {json.dumps(c)}\n\n",
+                    )) as optimized:
+                        async for event in optimized:
+                            yield event
+                else:
+                    yield f"data: {json.dumps(translated)}\n\n"
 
     async def _handle_stream_completion(
         self, model: str, payload: Dict[str, Any], api_key: str
@@ -521,16 +463,20 @@ class OpenAIChatService:
                     model, payload, current_attempt_key
                 )
 
-            async for chunk_data in stream_generator:
-                yield chunk_data
+            async with aclosing(stream_generator) as upstream:
+                async for chunk_data in upstream:
+                    yield chunk_data
 
+            is_success = True
+            status_code = 200
             yield "data: [DONE]\n\n"
             logger.info(
                 f"Streaming completed successfully for model: {model}, FakeStream: {settings.FAKE_STREAM_ENABLED}"
             )
-            is_success = True
-            status_code = 200
-
+        except (asyncio.CancelledError, GeneratorExit):
+            if not is_success:
+                status_code = 499
+            raise
         except Exception as e:
             is_success = False
             failure = safe_failure(e)
@@ -553,7 +499,7 @@ class OpenAIChatService:
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
-            await add_request_log(
+            await record_stream_terminal(add_request_log,
                 model_name=model,
                 api_key=current_attempt_key,
                 is_success=is_success,
@@ -568,9 +514,13 @@ class OpenAIChatService:
 
         image_generate_request = ImageGenerationRequest()
         image_generate_request.prompt = request.messages[-1]["content"]
-        image_res = self.image_create_service.generate_images_chat(
-            image_generate_request
-        )
+        try:
+            image_res = self.image_create_service.generate_images_chat(image_generate_request, api_key)
+        except Exception as exc:
+            failure = safe_failure(exc)
+            if self.key_manager is not None:
+                await self.key_manager.note_provider_failure(api_key, failure.status_code, pool="paid")
+            raise failure from None
 
         if request.stream:
             return self._handle_stream_image_completion(
@@ -591,33 +541,23 @@ class OpenAIChatService:
         status_code = None
 
         try:
-            if image_data:
-                openai_chunk = self.response_handler.handle_image_chat_response(
-                    image_data, model, stream=True, finish_reason=None
-                )
-                if openai_chunk:
-                    # 提取文本内容
-                    text = self._extract_text_from_openai_chunk(openai_chunk)
-                    if text:
-                        # 使用流式输出优化器处理文本输出
-                        async for (
-                            optimized_chunk
-                        ) in openai_optimizer.optimize_stream_output(
-                            text,
-                            lambda t: self._create_char_openai_chunk(openai_chunk, t),
-                            lambda c: f"data: {json.dumps(c)}\n\n",
-                        ):
-                            yield optimized_chunk
-                    else:
-                        # 如果没有文本内容（如图片URL等），整块输出
-                        yield f"data: {json.dumps(openai_chunk)}\n\n"
-            yield f"data: {json.dumps(self.response_handler.handle_response({}, model, stream=True, finish_reason='stop'))}\n\n"
-            logger.info(
-                f"Stream image completion finished successfully for model: {model}"
-            )
+            if not image_data:
+                raise ProviderFailure(502)
+            completion_id = f"chatcmpl-{uuid.uuid4()}"
+            created = int(time.time())
+            content = self.response_handler.handle_image_chat_response(image_data, model, stream=True, finish_reason=None)
+            content.update(id=completion_id, created=created)
+            yield f"data: {json.dumps(content)}\n\n"
+            terminal = self.response_handler.handle_image_chat_response("", model, stream=True, finish_reason="stop")
+            terminal.update(id=completion_id, created=created)
+            yield f"data: {json.dumps(terminal)}\n\n"
             is_success = True
             status_code = 200
             yield "data: [DONE]\n\n"
+        except (asyncio.CancelledError, GeneratorExit):
+            if not is_success:
+                status_code = 499
+            raise
         except Exception as e:
             is_success = False
             failure = safe_failure(e)
@@ -639,7 +579,7 @@ class OpenAIChatService:
             logger.info(
                 f"Stream image completion for model {model} took {latency_ms} ms. Success: {is_success}"
             )
-            await add_request_log(
+            await record_stream_terminal(add_request_log,
                 model_name=model,
                 api_key=api_key,
                 is_success=is_success,

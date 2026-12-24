@@ -11,7 +11,7 @@ from app.domain.gemini_models import (
     GeminiEmbedRequest,
     GeminiRequest,
 )
-from app.handler.error_handler import handle_route_errors, stream_response
+from app.handler.error_handler import ProviderFailure, handle_route_errors, stream_response
 from app.handler.retry_handler import RetryHandler
 from app.log.logger import get_gemini_logger
 from app.service.chat.gemini_chat_service import GeminiChatService
@@ -68,7 +68,7 @@ async def list_models(
             )
         logger.info(f"Using API key: {redact_key_for_logging(api_key)}")
 
-        models_data = await model_service.get_gemini_models(api_key)
+        models_data = await model_service.get_gemini_models(api_key, key_manager)
         if not models_data or "models" not in models_data:
             raise HTTPException(
                 status_code=500, detail="Failed to fetch base models list."
@@ -108,6 +108,8 @@ async def list_models(
         return models_json
     except HTTPException as http_exc:
         raise http_exc
+    except ProviderFailure as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=exc.headers) from None
     except Exception as e:
         logger.error(f"Error getting Gemini models list: {str(e)}")
         raise HTTPException(

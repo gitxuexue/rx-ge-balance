@@ -1,9 +1,11 @@
 """Gateway failure boundary: preserve status, not provider payloads or credentials."""
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
 from email.utils import parsedate_to_datetime
 
+import anyio
 import httpx
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -58,6 +60,14 @@ def safe_failure(exc):
         return ProviderFailure.from_response(exc.response)
     if isinstance(exc, httpx.RequestError):
         return ProviderFailure(502)
+    # SDK exceptions expose a status/code; never stringify their response body.
+    status = getattr(exc, "status_code", None)
+    if type(status) is not int:
+        status = getattr(exc, "code", None)
+    if type(status) is int:
+        response = getattr(exc, "response", None)
+        headers = getattr(response, "headers", {})
+        return ProviderFailure(status, headers.get("Retry-After"))
     # Some older adapters still raise Exception(status, raw body).
     args = getattr(exc, "args", ())
     return ProviderFailure(args[0] if args and type(args[0]) is int else 502)
@@ -72,17 +82,52 @@ def failure_response(exc):
     )
 
 
+async def close_stream(raw_stream):
+    """Close the generator even inside a client-disconnect cancellation scope."""
+    try:
+        with anyio.move_on_after(3, shield=True):
+            await raw_stream.aclose()
+    except Exception:
+        logging.getLogger(__name__).warning("Stream cleanup failed")
+
+
+async def record_stream_terminal(record_log, **fields):
+    """Best-effort metadata write on disconnect; never delay client cleanup indefinitely."""
+    try:
+        with anyio.move_on_after(2, shield=True):
+            await record_log(**fields)
+    except Exception:
+        logging.getLogger(__name__).warning("Stream terminal metadata write failed")
+
+
+class ManagedStreamingResponse(StreamingResponse):
+    def __init__(self, content, *, upstream):
+        super().__init__(content, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+        self.upstream = upstream
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # The ASGI connection can disconnect even before the body iterator starts.
+            await close_stream(self.upstream)
+
+
 async def stream_response(raw_stream):
     """Read the first frame before committing HTTP status. Never replay a stream."""
     try:
         first = await anext(raw_stream)
         if not isinstance(first, str) or not first.startswith("data:"):
-            await raw_stream.aclose()
+            await close_stream(raw_stream)
             return failure_response(ProviderFailure(502))
     except StopAsyncIteration:
+        await close_stream(raw_stream)
         return failure_response(ProviderFailure(502))
+    except (asyncio.CancelledError, GeneratorExit):
+        await close_stream(raw_stream)
+        raise
     except Exception as exc:
-        await raw_stream.aclose()
+        await close_stream(raw_stream)
         return failure_response(exc)
 
     async def combined():
@@ -97,9 +142,9 @@ async def stream_response(raw_stream):
                 error["error"]["retry_after"] = failure.headers["Retry-After"]
             yield "data: " + json.dumps(error) + "\n\n"
         finally:
-            await raw_stream.aclose()
+            await close_stream(raw_stream)
 
-    return StreamingResponse(combined(), media_type="text/event-stream")
+    return ManagedStreamingResponse(combined(), upstream=raw_stream)
 
 
 @asynccontextmanager

@@ -1,13 +1,15 @@
 import datetime
 import io
-import re
 import time
 import wave
 from typing import Optional
 
 from google import genai
+from google.genai import types
 
 from app.config.config import settings
+from app.core.provider_credentials import require_provider_key
+from app.handler.error_handler import safe_failure, ProviderFailure
 from app.core.constants import TTS_VOICE_NAMES
 from app.database.services import add_error_log, add_request_log
 from app.domain.openai_models import TTSRequest
@@ -39,25 +41,26 @@ class TTSService:
         response = None
         error_log_msg = ""
         try:
-            client = genai.Client(api_key=api_key)
-            response = await client.aio.models.generate_content(
-                model=settings.TTS_MODEL,
-                contents=f"Speak in a {settings.TTS_SPEED} speed voice: {request.input}",
-                config={
-                    "response_modalities": ["Audio"],
-                    "speech_config": {
-                        "voice_config": {
-                            "prebuilt_voice_config": {
-                                "voice_name": (
-                                    request.voice
-                                    if request.voice in TTS_VOICE_NAMES
-                                    else settings.TTS_VOICE_NAME
-                                )
+            async with genai.Client(api_key=require_provider_key(api_key),
+                                    http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))).aio as client:
+                response = await client.models.generate_content(
+                    model=settings.TTS_MODEL,
+                    contents=f"Speak in a {settings.TTS_SPEED} speed voice: {request.input}",
+                    config={
+                        "response_modalities": ["Audio"],
+                        "speech_config": {
+                            "voice_config": {
+                                "prebuilt_voice_config": {
+                                    "voice_name": (
+                                        request.voice
+                                        if request.voice in TTS_VOICE_NAMES
+                                        else settings.TTS_VOICE_NAME
+                                    )
+                                }
                             }
-                        }
+                        },
                     },
-                },
-            )
+                )
             if (
                 response.candidates
                 and response.candidates[0].content.parts
@@ -68,17 +71,17 @@ class TTSService:
                 )
                 is_success = True
                 status_code = 200
+                if not raw_audio_data:
+                    raise ProviderFailure(502)
                 return _create_wav_file(raw_audio_data)
+            raise ProviderFailure(502)
         except Exception as e:
             is_success = False
-            error_log_msg = f"Generic error: {e}"
-            logger.error(f"An error occurred in TTSService: {error_log_msg}")
-            match = re.search(r"status code (\d+)", str(e))
-            if match:
-                status_code = int(match.group(1))
-            else:
-                status_code = 500
-            raise
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
+            logger.error("TTS provider request failed: %s", status_code)
+            raise failure from None
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)

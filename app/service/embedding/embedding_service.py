@@ -3,10 +3,11 @@ import time
 from typing import List, Union
 
 import openai
-from openai import APIStatusError
 from openai.types import CreateEmbeddingResponse
 
 from app.config.config import settings
+from app.core.provider_credentials import require_provider_key
+from app.handler.error_handler import safe_failure
 from app.database.services import add_error_log, add_request_log
 from app.log.logger import get_embeddings_logger
 
@@ -26,23 +27,18 @@ class EmbeddingService:
         response = None
         error_log_msg = ""
         try:
-            client = openai.OpenAI(api_key=api_key, base_url=settings.BASE_URL)
-            response = client.embeddings.create(input=input_text, model=model)
+            async with openai.AsyncOpenAI(api_key=require_provider_key(api_key), base_url=settings.BASE_URL, max_retries=0) as client:
+                response = await client.embeddings.create(input=input_text, model=model)
             is_success = True
             status_code = 200
             return response
-        except APIStatusError as e:
-            is_success = False
-            status_code = e.status_code
-            error_log_msg = f"OpenAI API error: {e}"
-            logger.error(f"Error creating embedding (APIStatusError): {error_log_msg}")
-            raise e
         except Exception as e:
             is_success = False
-            status_code = 500
-            error_log_msg = f"Generic error: {e}"
-            logger.error(f"Error creating embedding (Exception): {error_log_msg}")
-            raise e
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
+            logger.error("Embedding provider request failed: %s", status_code)
+            raise failure from None
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)

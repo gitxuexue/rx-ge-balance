@@ -28,18 +28,18 @@ _upload_sessions_lock = asyncio.Lock()
 class FilesService:
     """文件管理服务类"""
     
-    def __init__(self):
-        self.key_manager = None
-    
     async def _get_key_manager(self):
-        """获取 KeyManager 实例"""
-        if not self.key_manager:
-            self.key_manager = await get_key_manager_instance(
-                settings.API_KEYS, 
-                settings.VERTEX_API_KEYS
-            )
-        return self.key_manager
-    
+        return await get_key_manager_instance()
+
+    async def ensure_key_available(self, key):
+        manager = await self._get_key_manager()
+        return await manager.ensure_gemini_key(key)
+
+    async def record_provider_failure(self, key, status):
+        if status == 401:
+            manager = await self._get_key_manager()
+            await manager.note_provider_failure(key, status)
+
     async def initialize_upload(
         self, headers: Dict[str, str], body: Optional[bytes], user_token: str,
         request_host: str
@@ -58,7 +58,7 @@ class FilesService:
             raise HTTPException(status_code=400, detail="Expected resumable upload start")
         try:
             key_manager = await self._get_key_manager()
-            api_key = await key_manager.get_next_key()
+            api_key = await key_manager.get_next_working_key()
             if not api_key:
                 raise HTTPException(status_code=503, detail="No available API keys")
             forward = {
@@ -75,6 +75,7 @@ class FilesService:
                     headers=forward, content=body, params={"key": api_key},
                 )
             if response.status_code != 200:
+                await self.record_provider_failure(api_key, response.status_code)
                 raise HTTPException(status_code=response.status_code, detail="Upload initialization failed")
             upload_url = validate_upload_url(response.headers.get("x-goog-upload-url", ""))
             display_name = ""
@@ -147,7 +148,7 @@ class FilesService:
             file_record = owned_record(await db_services.get_owned_file_record_by_name(file_name, user_token), user_token)
             
             # 使用原始 API key 获取文件信息
-            api_key = file_record["api_key"]
+            api_key = await self.ensure_key_available(file_record["api_key"])
             
             async with AsyncClient() as client:
                 response = await client.get(
@@ -156,6 +157,7 @@ class FilesService:
                 )
                 
                 if response.status_code != 200:
+                    await self.record_provider_failure(api_key, response.status_code)
                     logger.error(f"Failed to get file: {response.status_code}")
                     raise HTTPException(status_code=response.status_code, detail="Failed to get file")
                 
@@ -278,7 +280,7 @@ class FilesService:
             file_record = owned_record(await db_services.get_owned_file_record_by_name(file_name, user_token), user_token, require_current=False)
             
             # 使用原始 API key 删除文件
-            api_key = file_record["api_key"]
+            api_key = await self.ensure_key_available(file_record["api_key"])
             
             async with AsyncClient() as client:
                 response = await client.delete(
@@ -287,6 +289,7 @@ class FilesService:
                 )
                 
                 if response.status_code not in [200, 204]:
+                    await self.record_provider_failure(api_key, response.status_code)
                     logger.error(f"Failed to delete file: {response.status_code}")
                     # 如果 API 删除失败，但文件已过期，仍然删除数据库记录
                     expiration_time = datetime.fromisoformat(str(file_record["expiration_time"]))
@@ -322,6 +325,7 @@ class FilesService:
         """
         try:
             validate_file_name(file_name)
+            await self.ensure_key_available(api_key)
             async with AsyncClient() as client:
                 response = await client.get(
                     f"{settings.BASE_URL}/{file_name}",
@@ -372,8 +376,8 @@ class FilesService:
             # 尝试从 Gemini API 删除文件
             for file_record in expired_files:
                 try:
-                    api_key = file_record["api_key"]
-                    file_name = file_record["name"]
+                    api_key = await self.ensure_key_available(file_record["api_key"])
+                    file_name = validate_file_name(file_record["name"])
                     
                     async with AsyncClient() as client:
                         await client.delete(

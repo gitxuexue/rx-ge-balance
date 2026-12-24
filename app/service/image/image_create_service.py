@@ -6,6 +6,7 @@ from google import genai
 from google.genai import types
 
 from app.config.config import settings
+from app.core.provider_credentials import require_provider_key
 from app.core.constants import VALID_IMAGE_RATIOS
 from app.domain.openai_models import ImageGenerationRequest
 from app.log.logger import get_image_create_logger
@@ -52,9 +53,7 @@ class ImageCreateService:
 
         return prompt, n, aspect_ratio
 
-    def generate_images(self, request: ImageGenerationRequest):
-        client = genai.Client(api_key=settings.PAID_KEY)
-
+    def generate_images(self, request: ImageGenerationRequest, api_key: str):
         if request.size == "1024x1024":
             self.aspect_ratio = "1:1"
         elif request.size == "1792x1024":
@@ -80,17 +79,19 @@ class ImageCreateService:
         if prompt_ratio != self.aspect_ratio:
             self.aspect_ratio = prompt_ratio
 
-        response = client.models.generate_images(
-            model=self.image_model,
-            prompt=request.prompt,
-            config=types.GenerateImagesConfig(
-                number_of_images=request.n,
-                output_mime_type="image/png",
-                aspect_ratio=self.aspect_ratio,
-                safety_filter_level="BLOCK_LOW_AND_ABOVE",
-                person_generation="ALLOW_ADULT",
-            ),
-        )
+        with genai.Client(api_key=require_provider_key(api_key),
+                          http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1))) as client:
+            response = client.models.generate_images(
+                model=self.image_model,
+                prompt=request.prompt,
+                config=types.GenerateImagesConfig(
+                    number_of_images=request.n,
+                    output_mime_type="image/png",
+                    aspect_ratio=self.aspect_ratio,
+                    safety_filter_level="BLOCK_LOW_AND_ABOVE",
+                    person_generation="ALLOW_ADULT",
+                ),
+            )
 
         if response.generated_images:
             images_data = []
@@ -163,8 +164,8 @@ class ImageCreateService:
         else:
             raise Exception("I can't generate these images")
 
-    def generate_images_chat(self, request: ImageGenerationRequest) -> str:
-        response = self.generate_images(request)
+    def generate_images_chat(self, request: ImageGenerationRequest, api_key: str) -> str:
+        response = self.generate_images(request, api_key)
         image_datas = response["data"]
         if image_datas:
             markdown_images = []

@@ -1,8 +1,10 @@
+import asyncio
 import datetime
+from contextlib import aclosing
 import time
 from typing import Any, AsyncGenerator, Dict, Union
 
-from app.handler.error_handler import safe_failure
+from app.handler.error_handler import safe_failure, record_stream_terminal
 from app.config.config import settings
 from app.database.services import (
     add_error_log,
@@ -22,7 +24,7 @@ class OpenAICompatiableService:
     def __init__(self, base_url: str, key_manager: KeyManager = None):
         self.key_manager = key_manager
         self.base_url = base_url
-        self.api_client = OpenaiApiClient(base_url, settings.TIME_OUT)
+        self.api_client = OpenaiApiClient(base_url, settings.TIME_OUT, key_manager=key_manager, pool="gemini")
 
     async def get_models(self, api_key: str) -> Dict[str, Any]:
         return await self.api_client.get_models(api_key)
@@ -36,12 +38,16 @@ class OpenAICompatiableService:
         request_dict = request.model_dump()
         # 移除值为null的
         request_dict = {k: v for k, v in request_dict.items() if v is not None}
-        del request_dict["top_k"]  # 删除top_k参数，目前不支持该参数
+        request_dict.pop("top_k", None)  # 删除top_k参数，目前不支持该参数
         if request.stream:
             return self._handle_stream_completion(request.model, request_dict, api_key)
         return await self._handle_normal_completion(
             request.model, request_dict, api_key
         )
+
+    async def create_image_chat_completion(self, request, api_key):
+        from app.service.chat.openai_chat_service import OpenAIChatService
+        return await OpenAIChatService(self.base_url, self.key_manager).create_image_chat_completion(request, api_key)
 
     async def generate_images(
         self,
@@ -51,7 +57,7 @@ class OpenAICompatiableService:
         request_dict = request.model_dump()
         # 移除值为null的
         request_dict = {k: v for k, v in request_dict.items() if v is not None}
-        api_key = settings.PAID_KEY
+        api_key = await self.key_manager.get_paid_key()
         return await self.api_client.generate_images(request_dict, api_key)
 
     async def create_embeddings(
@@ -117,15 +123,17 @@ class OpenAICompatiableService:
         current_attempt_key = api_key
         final_api_key = current_attempt_key
         try:
-            async for line in self.api_client.stream_generate_content(
-                payload, current_attempt_key
-            ):
-                if line.startswith("data:"):
-                    # print(line)
-                    yield line + "\n\n"
+            async with aclosing(self.api_client.stream_generate_content(payload, current_attempt_key)) as upstream:
+                async for line in upstream:
+                    if line.startswith("data:"):
+                        yield line + "\n\n"
             logger.info("Streaming completed successfully")
             is_success = True
             status_code = 200
+        except (asyncio.CancelledError, GeneratorExit):
+            if not is_success:
+                status_code = 499
+            raise
         except Exception as e:
             is_success = False
             failure = safe_failure(e)
@@ -148,7 +156,7 @@ class OpenAICompatiableService:
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
-            await add_request_log(
+            await record_stream_terminal(add_request_log,
                 model_name=model,
                 api_key=final_api_key,
                 is_success=is_success,

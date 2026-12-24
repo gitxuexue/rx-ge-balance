@@ -1,11 +1,14 @@
 # app/services/chat_service.py
 
+import asyncio
 import datetime
+from contextlib import aclosing
 import json
 import time
 from typing import Any, AsyncGenerator, Dict, List
 
-from app.handler.error_handler import safe_failure
+from app.handler.error_handler import safe_failure, record_stream_terminal
+from app.core.provider_stream import can_optimize_gemini
 from app.config.config import settings
 from app.core.file_access import reject_file_references
 from app.core.constants import GEMINI_2_FLASH_EXP_SAFETY_SETTINGS
@@ -233,7 +236,7 @@ class GeminiChatService:
     """聊天服务"""
 
     def __init__(self, base_url: str, key_manager: KeyManager):
-        self.api_client = GeminiApiClient(base_url, settings.TIME_OUT)
+        self.api_client = GeminiApiClient(base_url, settings.TIME_OUT, key_manager=key_manager, pool="vertex")
         self.key_manager = key_manager
         self.response_handler = GeminiResponseHandler()
 
@@ -243,7 +246,7 @@ class GeminiChatService:
             return ""
 
         candidate = response["candidates"][0]
-        content = candidate.get("content", {})
+        content = candidate.get("content") or {}
         parts = content.get("parts", [])
 
         if parts and "text" in parts[0]:
@@ -321,33 +324,37 @@ class GeminiChatService:
         current_attempt_key = api_key
         final_api_key = current_attempt_key  # Update final key used
         try:
-            async for line in self.api_client.stream_generate_content(
+            async with aclosing(self.api_client.stream_generate_content(
                 payload, model, current_attempt_key
-            ):
-                # print(line)
-                if line.startswith("data:"):
-                    line = line[6:]
-                    response_data = self.response_handler.handle_response(
-                        json.loads(line), model, stream=True
-                    )
-                    text = self._extract_text_from_response(response_data)
-                    # 如果有文本内容，且开启了流式输出优化器，则使用流式输出优化器处理
-                    if text and settings.STREAM_OPTIMIZER_ENABLED:
-                        # 使用流式输出优化器处理文本输出
-                        async for (
-                            optimized_chunk
-                        ) in gemini_optimizer.optimize_stream_output(
-                            text,
-                            lambda t: self._create_char_response(response_data, t),
-                            lambda c: "data: " + json.dumps(c) + "\n\n",
-                        ):
-                            yield optimized_chunk
-                    else:
-                        # 如果没有文本内容（如工具调用等），整块输出
-                        yield "data: " + json.dumps(response_data) + "\n\n"
+            )) as upstream:
+                async for line in upstream:
+                    # print(line)
+                    if line.startswith("data:"):
+                        line = line[6:]
+                        response_data = self.response_handler.handle_response(
+                            json.loads(line), model, stream=True
+                        )
+                        text = self._extract_text_from_response(response_data)
+                        # 如果有文本内容，且开启了流式输出优化器，则使用流式输出优化器处理
+                        if text and settings.STREAM_OPTIMIZER_ENABLED and can_optimize_gemini(response_data):
+                            # 使用流式输出优化器处理文本输出
+                            async with aclosing(gemini_optimizer.optimize_stream_output(
+                                text,
+                                lambda t: self._create_char_response(response_data, t),
+                                lambda c: "data: " + json.dumps(c) + "\n\n",
+                            )) as optimized:
+                                async for optimized_chunk in optimized:
+                                    yield optimized_chunk
+                        else:
+                            # 如果没有文本内容（如工具调用等），整块输出
+                            yield "data: " + json.dumps(response_data) + "\n\n"
             logger.info("Streaming completed successfully")
             is_success = True
             status_code = 200
+        except (asyncio.CancelledError, GeneratorExit):
+            if not is_success:
+                status_code = 499
+            raise
         except Exception as e:
             is_success = False
             failure = safe_failure(e)
@@ -370,7 +377,7 @@ class GeminiChatService:
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
-            await add_request_log(
+            await record_stream_terminal(add_request_log,
                 model_name=model,
                 api_key=final_api_key,
                 is_success=is_success,

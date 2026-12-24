@@ -110,7 +110,7 @@ class ReferenceBoundary(unittest.IsolatedAsyncioTestCase):
         ]}]})
         provider = SimpleNamespace(generate_content=AsyncMock(), count_tokens=AsyncMock(),
                                    stream_generate_content=Mock())
-        svc = SimpleNamespace(api_client=provider)
+        svc = SimpleNamespace(api_client=provider, key_manager=SimpleNamespace(ensure_gemini_key=AsyncMock()))
         for method in ("generate_content", "count_tokens", "stream_generate_content"):
             node = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == method)
             namespace = dict(
@@ -176,7 +176,13 @@ class FilesRoutesBoundary(unittest.TestCase):
         log = Mock()
         settings = SimpleNamespace(BASE_URL=BASE, AUTH_TOKEN="synthetic-admin",
                                    ALLOWED_TOKENS=[ALICE, BOB], API_KEYS=["provider-secret"], VERTEX_API_KEYS=[])
-        key_mgr = SimpleNamespace(get_next_key=AsyncMock(return_value="provider-secret"))
+        async def ensure_key(key):
+            if key not in settings.API_KEYS:
+                raise HTTPException(status_code=503, detail="File provider credential is no longer available")
+            return key
+        self.settings = settings
+        key_mgr = SimpleNamespace(get_next_working_key=AsyncMock(return_value="provider-secret"),
+                                  ensure_gemini_key=AsyncMock(side_effect=ensure_key), note_provider_failure=AsyncMock())
         stubs = {
             "app.config.config": module("app.config.config", settings=settings),
             "app.database": module("app.database", services=db),

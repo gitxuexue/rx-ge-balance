@@ -3,19 +3,19 @@ from typing import Any, Dict, Optional
 
 from app.config.config import settings
 from app.log.logger import get_model_logger
+from app.handler.error_handler import ProviderFailure
 from app.service.client.api_client import GeminiApiClient
 
 logger = get_model_logger()
 
 
 class ModelService:
-    async def get_gemini_models(self, api_key: str) -> Optional[Dict[str, Any]]:
-        api_client = GeminiApiClient(base_url=settings.BASE_URL)
+    async def get_gemini_models(self, api_key: str, key_manager=None) -> Optional[Dict[str, Any]]:
+        api_client = GeminiApiClient(base_url=settings.BASE_URL, key_manager=key_manager)
         gemini_models = await api_client.get_models(api_key)
 
-        if gemini_models is None:
-            logger.error("从 API 客户端获取模型列表失败。")
-            return None
+        if not isinstance(gemini_models, dict) or not isinstance(gemini_models.get("models"), list):
+            raise ProviderFailure(502)
 
         try:
             filtered_models_list = []
@@ -29,12 +29,12 @@ class ModelService:
             gemini_models["models"] = filtered_models_list
             return gemini_models
         except Exception as e:
-            logger.error(f"处理模型列表时出错: {e}")
-            return None
+            logger.error("Invalid provider model list")
+            raise ProviderFailure(502) from None
 
-    async def get_gemini_openai_models(self, api_key: str) -> Optional[Dict[str, Any]]:
+    async def get_gemini_openai_models(self, api_key: str, key_manager=None) -> Optional[Dict[str, Any]]:
         """获取 Gemini 模型并转换为 OpenAI 格式"""
-        gemini_models = await self.get_gemini_models(api_key)
+        gemini_models = await self.get_gemini_models(api_key, key_manager)
         if gemini_models is None:
             return None
         
@@ -71,10 +71,9 @@ class ModelService:
                 non_thinking_model["id"] = f"{model_id}-non-thinking"
                 openai_format["data"].append(non_thinking_model)
 
-        if settings.CREATE_IMAGE_MODEL:
-            image_model = openai_model.copy()
-            image_model["id"] = f"{settings.CREATE_IMAGE_MODEL}-chat"
-            openai_format["data"].append(image_model)
+        if settings.CREATE_IMAGE_MODEL and settings.PAID_KEY:
+            openai_format["data"].append({"id": f"{settings.CREATE_IMAGE_MODEL}-chat", "object": "model",
+                "created": int(datetime.now(timezone.utc).timestamp()), "owned_by": "google", "permission": []})
         return openai_format
 
     async def check_model_support(self, model: str) -> bool:

@@ -53,8 +53,8 @@ def _handle_openai_stream_response(
     choices = []
     candidates = response.get("candidates", [])
 
-    for candidate in candidates:
-        index = candidate.get("index", 0)
+    for position, candidate in enumerate(candidates):
+        index = candidate.get("index", position)
         text, reasoning_content, tool_calls, _ = _extract_result(
             {"candidates": [candidate]}, model, stream=True, gemini_format=False
         )
@@ -82,9 +82,9 @@ def _handle_openai_stream_response(
     }
     if usage_metadata:
         template_chunk["usage"] = {
-            "prompt_tokens": usage_metadata.get("promptTokenCount", 0),
-            "completion_tokens": usage_metadata.get("candidatesTokenCount", 0),
-            "total_tokens": usage_metadata.get("totalTokenCount", 0),
+            "prompt_tokens": (usage_metadata or {}).get("promptTokenCount", 0),
+            "completion_tokens": (usage_metadata or {}).get("candidatesTokenCount", 0),
+            "total_tokens": (usage_metadata or {}).get("totalTokenCount", 0),
         }
     return template_chunk
 
@@ -103,7 +103,7 @@ def _handle_openai_normal_response(
             {"candidates": [candidate]}, model, stream=False, gemini_format=False
         )
         choice = {
-            "index": i,
+            "index": candidate.get("index", i),
             "message": {
                 "role": "assistant",
                 "content": text,
@@ -121,9 +121,9 @@ def _handle_openai_normal_response(
         "model": model,
         "choices": choices,
         "usage": {
-            "prompt_tokens": usage_metadata.get("promptTokenCount", 0),
-            "completion_tokens": usage_metadata.get("candidatesTokenCount", 0),
-            "total_tokens": usage_metadata.get("totalTokenCount", 0),
+            "prompt_tokens": (usage_metadata or {}).get("promptTokenCount", 0),
+            "completion_tokens": (usage_metadata or {}).get("candidatesTokenCount", 0),
+            "total_tokens": (usage_metadata or {}).get("totalTokenCount", 0),
         },
     }
 
@@ -208,7 +208,7 @@ def _extract_result(
     if stream:
         if response.get("candidates"):
             candidate = response["candidates"][0]
-            content = candidate.get("content", {})
+            content = candidate.get("content") or {}
             parts = content.get("parts", [])
             if not parts:
                 logger.warning("No parts found in stream response")
@@ -241,7 +241,7 @@ def _extract_result(
             text, reasoning_content = "", ""
 
             # 使用安全的访问方式
-            content = candidate.get("content", {})
+            content = candidate.get("content") or {}
 
             if content and isinstance(content, dict):
                 parts = content.get("parts", [])
@@ -265,7 +265,7 @@ def _extract_result(
             text = _add_search_link_text(model, candidate, text)
 
             # 安全地获取 parts 用于工具调用提取
-            parts = candidate.get("content", {}).get("parts", [])
+            parts = (candidate.get("content") or {}).get("parts", [])
             tool_calls = _extract_tool_calls(parts, gemini_format)
         else:
             logger.warning(f"No candidates found in response for model: {model}")
@@ -277,7 +277,7 @@ def _extract_result(
 def _has_inline_image_part(response: Dict[str, Any]) -> bool:
     try:
         for c in response.get("candidates", []):
-            for p in c.get("content", {}).get("parts", []):
+            for p in (c.get("content") or {}).get("parts", []):
                 if isinstance(p, dict) and ("inlineData" in p):
                     return True
     except Exception:
@@ -372,6 +372,10 @@ def _extract_tool_calls(
 def _handle_gemini_stream_response(
     response: Dict[str, Any], model: str, stream: bool
 ) -> Dict[str, Any]:
+    if not response.get("candidates") or not response["candidates"][0].get("content"):
+        return response
+    if len(response["candidates"]) != 1:
+        return response
     # Early return raw Gemini response if no uploader configured and contains inline images
     if not is_image_upload_configured(settings) and _has_inline_image_part(response):
         return response
@@ -393,6 +397,10 @@ def _handle_gemini_stream_response(
 def _handle_gemini_normal_response(
     response: Dict[str, Any], model: str, stream: bool
 ) -> Dict[str, Any]:
+    if not response.get("candidates") or not response["candidates"][0].get("content"):
+        return response
+    if len(response["candidates"]) != 1:
+        return response
     # Early return raw Gemini response if no uploader configured and contains inline images
     if not is_image_upload_configured(settings) and _has_inline_image_part(response):
         return response

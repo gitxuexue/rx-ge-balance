@@ -26,8 +26,8 @@ The Flight Deck shows **synthetic**, repeatable events rather than real provider
 | --- | --- |
 | Flight Deck | Interactive, bilingual failure scenarios and an explainable response timeline |
 | Gateway boundary | Sanitized provider status; valid `Retry-After` is retained |
-| Request delivery | One attempt per decorated request; no automatic credential substitution after failure |
-| Streaming | Failure before first content retains its HTTP status; after content, emits a terminal error without replay |
+| Request delivery | Separate Gemini, Vertex and paid-image credential selection; one attempt, no automatic substitution after failure |
+| Streaming | Explicit provider completion; truncation or malformed frames fail without replay; client cancellation closes the stream |
 | Inline media | Chat conversion accepts bounded PNG, JPEG, and WebP data URLs; does not fetch remote image URLs |
 | Files | Mandatory per-client ownership on native Gemini file routes and references; opaque resumable sessions |
 | Administration | Separate client and administrator credentials, expiring server-side sessions, same-origin mutations |
@@ -36,6 +36,8 @@ The Flight Deck shows **synthetic**, repeatable events rather than real provider
 | Protocols | Inherited Gemini, OpenAI-compatible and Vertex Express chat adapters; targeted regression checks |
 
 The design keeps ordinary gateway execution deterministic. Agent frameworks may eventually assist with optional diagnostic explanations, not control credentials or reissue failed generation requests.
+
+An empty or quarantined credential pool returns 503 without sending a provider request. Confirmed 401 failures quarantine the affected credential in memory; rate limits and temporary/resource-level failures do not. Manual administrator reset re-enables it; configuration refresh preserves failures for unchanged keys. No scheduled key probes. Vertex Express dynamic model discovery currently returns 501 rather than using the wrong provider credential. Native Gemini streams require explicit candidate completion (or prompt blocking); OpenAI-compatible streams require the upstream `[DONE]` marker. A broken stream returns a terminal error, not a fabricated completion.
 
 Native Files requests authenticate with the same gateway client credential on every start, chunk, status, metadata, listing, deletion and chat reference. The returned upload URL contains only a local session ID; send the credential again in `x-goog-api-key` (or `key`). Sessions expire in one hour and cannot be replayed after finalization. Multiple file references must belong to the same client and provider credential; unknown, expired or foreign references do not fall back to another credential. Unbound records must be uploaded again. New file ownership records store a credential fingerprint; old token-bound records remain readable by their original client. This is not encrypted provider-key storage.
 
@@ -61,10 +63,10 @@ Flight Deck (offline)         Gateway (FastAPI)
 Local targeted tests with FastAPI, HTTPX and python-multipart. SQLAlchemy, databases and aiosqlite enable the disposable SQLite contract; Jinja2 enables template rendering tests:
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary tests.test_rx_log_privacy tests.test_key_redaction -v
+python -m unittest discover -s tests -q
 ```
 
-The gateway is under active development. Remaining outbound URL paths, legacy and provider-secret storage, actual provider/SDK integration, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
+The gateway is under active development. Remaining outbound URL paths, legacy and provider-secret storage, actual provider/SDK integration, end-to-end disconnect behavior and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
 
 ## Credits and license
 

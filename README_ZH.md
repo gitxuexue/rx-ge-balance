@@ -26,8 +26,8 @@ python flightdeck.py
 | --- | --- |
 | 网关飞行台 | 双语互动演练，直观理解请求的处理过程 |
 | 错误边界 | 提供明确的状态码和经过脱敏的错误信息，保留有效的 Retry-After |
-| 请求交付 | 每次请求独立执行，不因失败自动改用其他凭据重发 |
-| 流式响应 | 首块之前失败保留 HTTP 状态；首块之后中断则返回终止错误，不重放 |
+| 请求交付 | Gemini、Vertex、付费图片凭据分别选择；一次请求，不因失败自动改用其他凭据重发 |
+| 流式响应 | 检验供应商明确终态；截断或错误帧不重放，客户端取消时关闭流 |
 | 图片输入 | 聊天转换支持有大小限制的 PNG、JPEG、WebP 内联数据，不由网关下载远程图片 |
 | 文件资源 | 原生 Gemini 文件接口与文件引用强制按客户端隔离；可恢复上传使用不透明会话 |
 | 管理后台 | 管理与客户端身份分离、限时服务端会话、同源修改保护 |
@@ -36,6 +36,8 @@ python flightdeck.py
 | 协议层 | 继承 Gemini、OpenAI 兼容及 Vertex Express 聊天适配器，并加入针对性回归验证 |
 
 网关核心保持确定性。将来若引入智能体框架，重点是可选的诊断解释，而非让智能体控制凭据或自行重复提交生成任务。
+
+无可用凭据时直接返回 503，不向供应商发起请求。明确的 401 将对应凭据在内存中隔离；限流、临时故障及资源级权限错误不误判为密钥损坏。管理员可手动重置，配置刷新保留未变更凭据的隔离状态。不自动定时探测密钥。Vertex Express 动态模型发现暂返回 501，不借用其他供应商凭据。原生 Gemini 流需收到明确的候选终态或提示词拦截，OpenAI 兼容流需收到上游 `[DONE]`；异常截断不会被伪装为正常结束。
 
 原生 Files 接口在初始化、分块、状态查询、查看、列表、删除和聊天引用时均须使用同一客户端凭据。返回的上传 URL 仅含本地会话 ID；后续请求通过 `x-goog-api-key`（或 `key`）再次认证。会话一小时失效，完成后不能重放。多文件引用需同属一个客户端及供应商凭据，未知、过期或他人的文件不会回退到其他密钥。历史无归属记录须重新上传；新记录只保存客户端凭据指纹，旧有明确归属的记录仍可由原客户端访问。供应商密钥加密存储仍需完善。
 
@@ -61,10 +63,10 @@ python flightdeck.py
 FastAPI、HTTPX、python-multipart 支撑轻量回归；安装 SQLAlchemy、databases、aiosqlite 可运行临时真实 SQLite 契约，Jinja2 用于真实模板渲染：
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary tests.test_rx_log_privacy tests.test_key_redaction -v
+python -m unittest discover -s tests -q
 ```
 
-离线飞行台可以单独体验。真实网关仍在开发中，其余外部 URL 路径、历史及供应商密钥存储、真实供应商/SDK 集成、取消机制和完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
+离线飞行台可以单独体验。真实网关仍在开发中，其余外部 URL 路径、历史及供应商密钥存储、真实供应商/SDK 集成、端到端断连及完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
 
 ## 贡献与致谢
 

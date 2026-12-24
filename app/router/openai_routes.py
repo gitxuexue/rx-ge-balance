@@ -9,7 +9,7 @@ from app.domain.openai_models import (
     ImageGenerationRequest,
     TTSRequest,
 )
-from app.handler.error_handler import handle_route_errors, stream_response
+from app.handler.error_handler import handle_route_errors, stream_response, safe_failure
 from app.handler.retry_handler import RetryHandler
 from app.log.logger import get_openai_logger
 from app.service.chat.openai_chat_service import OpenAIChatService
@@ -62,7 +62,7 @@ async def list_models(
         logger.info("Handling models list request")
         api_key = await key_manager.get_random_valid_key()
         logger.info(f"Using API key: {redact_key_for_logging(api_key)}")
-        return await model_service.get_gemini_openai_models(api_key)
+        return await model_service.get_gemini_openai_models(api_key, key_manager)
 
 
 @router.post("/v1/chat/completions")
@@ -71,18 +71,15 @@ async def list_models(
 async def chat_completion(
     request: ChatRequest,
     allowed_token=Depends(security_service.verify_authorization),
-    api_key: str = Depends(get_next_working_key_wrapper),
     key_manager: KeyManager = Depends(get_key_manager),
     chat_service: OpenAIChatService = Depends(get_openai_chat_service),
 ):
     """处理 OpenAI 聊天补全请求，支持流式响应和特定模型切换。"""
     operation_name = "chat_completion"
     is_image_chat = request.model == f"{settings.CREATE_IMAGE_MODEL}-chat"
-    current_api_key = api_key
-    if is_image_chat:
-        current_api_key = await key_manager.get_paid_key()
 
     async with handle_route_errors(logger, operation_name):
+        current_api_key = await (key_manager.get_paid_key() if is_image_chat else key_manager.get_next_working_key())
         logger.info("Handling chat completion request")
         logger.info(f"Using API key: {redact_key_for_logging(current_api_key)}")
 
@@ -112,13 +109,19 @@ async def chat_completion(
 async def generate_image(
     request: ImageGenerationRequest,
     allowed_token=Depends(security_service.verify_authorization),
+    key_manager: KeyManager = Depends(get_key_manager),
 ):
     """处理 OpenAI 图像生成请求。"""
     operation_name = "generate_image"
     async with handle_route_errors(logger, operation_name):
         logger.info("Handling image generation request")
-        response = image_create_service.generate_images(request)
-        return response
+        api_key = await key_manager.get_paid_key()
+        try:
+            return image_create_service.generate_images(request, api_key)
+        except Exception as exc:
+            failure = safe_failure(exc)
+            await key_manager.note_provider_failure(api_key, failure.status_code, pool="paid")
+            raise failure from None
 
 
 @router.post("/v1/embeddings")
@@ -134,10 +137,14 @@ async def embedding(
         logger.info("Handling embedding request")
         api_key = await key_manager.get_next_working_key()
         logger.info(f"Using API key: {redact_key_for_logging(api_key)}")
-        response = await embedding_service.create_embedding(
-            input_text=request.input, model=request.model, api_key=api_key
-        )
-        return response
+        try:
+            return await embedding_service.create_embedding(
+                input_text=request.input, model=request.model, api_key=api_key
+            )
+        except Exception as exc:
+            failure = safe_failure(exc)
+            await key_manager.note_provider_failure(api_key, failure.status_code)
+            raise failure from None
 
 
 @router.get("/v1/keys/list")
@@ -166,13 +173,18 @@ async def get_keys_list(
 async def text_to_speech(
     request: TTSRequest,
     allowed_token=Depends(security_service.verify_authorization),
-    api_key: str = Depends(get_next_working_key_wrapper),
+    key_manager: KeyManager = Depends(get_key_manager),
     tts_service: TTSService = Depends(get_tts_service),
 ):
     """处理 OpenAI TTS 请求。"""
     operation_name = "text_to_speech"
     async with handle_route_errors(logger, operation_name):
         logger.info("Handling TTS request")
-        logger.info(f"Using API key: {redact_key_for_logging(api_key)}")
-        audio_data = await tts_service.create_tts(request, api_key)
-        return Response(content=audio_data, media_type="audio/wav")
+        api_key = await key_manager.get_next_working_key()
+        try:
+            audio_data = await tts_service.create_tts(request, api_key)
+            return Response(content=audio_data, media_type="audio/wav")
+        except Exception as exc:
+            failure = safe_failure(exc)
+            await key_manager.note_provider_failure(api_key, failure.status_code)
+            raise failure from None

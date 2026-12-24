@@ -1,7 +1,4 @@
-from copy import deepcopy
-
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.config.config import settings
 from app.core.constants import API_VERSION
@@ -38,70 +35,9 @@ async def get_chat_service(key_manager: KeyManager = Depends(get_key_manager)):
 
 
 @router.get("/models")
-async def list_models(
-    allowed_token=Depends(security_service.verify_key_or_goog_api_key),
-    key_manager: KeyManager = Depends(get_key_manager),
-):
-    """获取可用的 Gemini 模型列表，并根据配置添加衍生模型（搜索、图像、非思考）。"""
-    operation_name = "list_gemini_models"
-    logger.info("-" * 50 + operation_name + "-" * 50)
-    logger.info("Handling Gemini models list request")
-
-    try:
-        api_key = await key_manager.get_random_valid_key()
-        if not api_key:
-            raise HTTPException(
-                status_code=503, detail="No valid API keys available to fetch models."
-            )
-        logger.info(f"Using API key: {redact_key_for_logging(api_key)}")
-
-        models_data = await model_service.get_gemini_models(api_key)
-        if not models_data or "models" not in models_data:
-            raise HTTPException(
-                status_code=500, detail="Failed to fetch base models list."
-            )
-
-        models_json = deepcopy(models_data)
-        model_mapping = {
-            x.get("name", "").split("/", maxsplit=1)[-1]: x
-            for x in models_json.get("models", [])
-        }
-
-        def add_derived_model(base_name, suffix, display_suffix):
-            model = model_mapping.get(base_name)
-            if not model:
-                logger.warning(
-                    f"Base model '{base_name}' not found for derived model '{suffix}'."
-                )
-                return
-            item = deepcopy(model)
-            item["name"] = f"models/{base_name}{suffix}"
-            display_name = f'{item.get("displayName", base_name)}{display_suffix}'
-            item["displayName"] = display_name
-            item["description"] = display_name
-            models_json["models"].append(item)
-
-        if settings.SEARCH_MODELS:
-            for name in settings.SEARCH_MODELS:
-                add_derived_model(name, "-search", " For Search")
-        if settings.IMAGE_MODELS:
-            for name in settings.IMAGE_MODELS:
-                add_derived_model(name, "-image", " For Image")
-        if settings.THINKING_MODELS:
-            for name in settings.THINKING_MODELS:
-                add_derived_model(name, "-non-thinking", " Non Thinking")
-
-        logger.info("Gemini models list request successful")
-        return models_json
-    except HTTPException as http_exc:
-        raise http_exc
-    except Exception as e:
-        logger.error(f"Error getting Gemini models list: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error while fetching Gemini models list",
-        ) from e
-
+async def list_models(allowed_token=Depends(security_service.verify_key_or_goog_api_key)):
+    """Express-mode model discovery is not the Gemini Developer API catalog."""
+    raise HTTPException(status_code=501, detail="Vertex Express dynamic model discovery is not supported; specify an authorized model")
 
 @router.post("/models/{model_name}:generateContent")
 @RetryHandler(key_arg="api_key")

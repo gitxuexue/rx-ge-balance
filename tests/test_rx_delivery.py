@@ -1,5 +1,7 @@
 """No network, no credentials: provider failure, single attempt and stream contracts."""
 import ast
+import asyncio
+from contextlib import aclosing
 import datetime
 import json
 import time
@@ -15,7 +17,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.handler.error_handler import safe_failure, ProviderFailure, handle_route_errors, retry_after, stream_response
+from app.handler.error_handler import safe_failure, ProviderFailure, handle_route_errors, retry_after, stream_response, record_stream_terminal
 from app.handler.retry_handler import RetryHandler
 from app.core.file_access import resolve_file_key, reject_file_references
 
@@ -89,6 +91,7 @@ class ProviderDelivery(unittest.IsolatedAsyncioTestCase):
                 )
                 request = types.SimpleNamespace(model_dump=lambda: {})
                 namespace = dict(
+                    asyncio=asyncio, aclosing=aclosing, record_stream_terminal=record_stream_terminal,
                     datetime=datetime, time=time, json=json, settings=types.SimpleNamespace(
                         FAKE_STREAM_ENABLED=False, STREAM_OPTIMIZER_ENABLED=False, ERROR_LOG_RECORD_REQUEST_BODY=False,
                         BASE_URL="https://provider.invalid/v1beta",

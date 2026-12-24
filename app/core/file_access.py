@@ -116,7 +116,7 @@ def reject_file_references(payload):
         raise HTTPException(status_code=400, detail="File references are not supported on this route")
 
 
-async def resolve_file_key(payload, base_url, default_key, token, lookup):
+async def resolve_file_key(payload, base_url, default_key, token, lookup, verify_selected=None):
     names = file_names(payload, base_url)
     if not names:
         return default_key
@@ -127,4 +127,6 @@ async def resolve_file_key(payload, base_url, default_key, token, lookup):
         keys.append(record["api_key"])
     if any(key != keys[0] for key in keys):
         raise HTTPException(status_code=400, detail="Files belong to different provider credentials")
+    if verify_selected is not None:
+        await verify_selected(keys[0])
     return keys[0]

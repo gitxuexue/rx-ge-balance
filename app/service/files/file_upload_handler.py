@@ -33,6 +33,7 @@ class FileUploadHandler:
                 ) is not session_info:
                     raise HTTPException(status_code=404, detail="Upload session not found")
 
+                await files_service.ensure_key_available(session_info["api_key"])
                 upload_url = validate_upload_url(session_info["upload_url"])
                 headers = {name: request.headers[name] for name in _UPLOAD_HEADERS if name in request.headers}
                 async with AsyncClient(follow_redirects=False) as client:
@@ -43,6 +44,7 @@ class FileUploadHandler:
                             upload_url, headers=headers, content=await request.body(), timeout=300.0
                         )
                 if response.status_code not in (200, 201, 308):
+                    await files_service.record_provider_failure(session_info["api_key"], response.status_code)
                     raise HTTPException(status_code=response.status_code, detail="Upload failed")
                 outgoing = {name: response.headers[name] for name in _RESPONSE_HEADERS if name in response.headers}
                 if response.status_code == 308:

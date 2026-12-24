@@ -7,6 +7,7 @@ from app.config.config import settings
 from app.core.constants import API_VERSION
 from app.core.security import require_admin_session
 from app.core.log_privacy import resolve_configured_key
+from app.core.provider_credentials import normalize_provider_keys
 from app.domain.gemini_models import GeminiContent, GeminiRequest
 from app.handler.error_handler import safe_failure
 from app.router.gemini_routes import get_chat_service, get_key_manager
@@ -27,8 +28,7 @@ class KeyBatchRequest(BaseModel):
 
 
 def _configured_keys():
-    values = settings.API_KEYS
-    return frozenset(key for key in values if isinstance(key, str) and key.strip()) if isinstance(values, (list, tuple)) else frozenset()
+    return frozenset(normalize_provider_keys(settings.API_KEYS))
 
 
 def _validate_keys(keys):
@@ -67,6 +67,9 @@ async def reset_selected_key_fail_counts(request: KeyBatchRequest, key_manager: 
 async def reset_all_key_fail_counts(key_type: Literal["valid", "invalid", "all"] = "all",
                                     key_manager: KeyManager = Depends(get_key_manager)):
     current = await key_manager.get_keys_by_status()
+    if key_type == "all":
+        await key_manager.reset_failure_counts()
+        return {"success": True, "reset_count": len(current.get("valid_keys", {})) + len(current.get("invalid_keys", {})), "message": "Failure counts reset"}
     group = set(current.get("valid_keys", {})) if key_type == "valid" else (
         set(current.get("invalid_keys", {})) if key_type == "invalid" else
         set(current.get("valid_keys", {})) | set(current.get("invalid_keys", {}))

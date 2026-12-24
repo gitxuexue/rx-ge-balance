@@ -17,6 +17,7 @@ from app.database.connection import database
 from app.database.models import Settings
 from app.database.services import get_all_settings
 from app.log.logger import get_config_routes_logger
+from app.handler.error_handler import ProviderFailure
 from app.service.key.key_manager import (
     get_key_manager_instance,
     reset_key_manager_instance,
@@ -252,17 +253,15 @@ class ConfigService:
                     detail="No valid API keys available to fetch model list.",
                 )
 
-            models = await model_service.get_gemini_openai_models(api_key)
+            models = await model_service.get_gemini_openai_models(api_key, key_manager)
             return models
-        except HTTPException as e:
-            raise e
-        except Exception as e:
-            logger.error(
-                f"Failed to fetch models for UI in ConfigService: {e}", exc_info=True
-            )
-            raise HTTPException(
-                status_code=500, detail=f"Failed to fetch models for UI: {str(e)}"
-            )
+        except HTTPException:
+            raise
+        except ProviderFailure as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=exc.headers) from None
+        except Exception:
+            logger.error("Failed to fetch models for UI")
+            raise HTTPException(status_code=502, detail="Model discovery unavailable") from None
 
 
 # 重新加载配置的函数

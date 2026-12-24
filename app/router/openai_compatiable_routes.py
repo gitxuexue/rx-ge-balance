@@ -58,18 +58,15 @@ async def list_models(
 async def chat_completion(
     request: ChatRequest,
     allowed_token=Depends(security_service.verify_authorization),
-    api_key: str = Depends(get_next_working_key_wrapper),
     key_manager: KeyManager = Depends(get_key_manager),
     openai_service: OpenAICompatiableService = Depends(get_openai_service),
 ):
     """处理聊天补全请求，支持流式响应和特定模型切换。"""
     operation_name = "chat_completion"
     is_image_chat = request.model == f"{settings.CREATE_IMAGE_MODEL}-chat"
-    current_api_key = api_key
-    if is_image_chat:
-        current_api_key = await key_manager.get_paid_key()
 
     async with handle_route_errors(logger, operation_name):
+        current_api_key = await (key_manager.get_paid_key() if is_image_chat else key_manager.get_next_working_key())
         logger.info("Handling chat completion request")
         logger.info(f"Using API key: {redact_key_for_logging(current_api_key)}")
 

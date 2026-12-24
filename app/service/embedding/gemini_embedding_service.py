@@ -48,7 +48,7 @@ class GeminiEmbeddingService:
     """Gemini嵌入服务"""
 
     def __init__(self, base_url: str, key_manager: KeyManager):
-        self.api_client = GeminiApiClient(base_url, settings.TIME_OUT)
+        self.api_client = GeminiApiClient(base_url, settings.TIME_OUT, key_manager=key_manager, pool="gemini")
         self.key_manager = key_manager
 
     async def embed_content(
