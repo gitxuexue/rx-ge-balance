@@ -8,6 +8,7 @@ import httpx
 
 from app.config.config import settings
 from app.core.constants import DEFAULT_TIMEOUT
+from app.handler.error_handler import ProviderFailure
 from app.log.logger import get_api_client_logger
 
 logger = get_api_client_logger()
@@ -51,7 +52,7 @@ class GeminiApiClient(ApiClient):
         headers = {}
         if settings.CUSTOM_HEADERS:
             headers.update(settings.CUSTOM_HEADERS)
-            logger.info(f"Using custom headers: {settings.CUSTOM_HEADERS}")
+            logger.debug("Custom headers configured")
         return headers
 
     async def get_models(self, api_key: str) -> Optional[Dict[str, Any]]:
@@ -64,7 +65,7 @@ class GeminiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers()
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
@@ -75,10 +76,9 @@ class GeminiApiClient(ApiClient):
                 return response.json()
             except httpx.HTTPStatusError as e:
                 logger.error(f"获取模型列表失败: {e.response.status_code}")
-                logger.error(e.response.text)
                 return None
             except httpx.RequestError as e:
-                logger.error(f"请求模型列表失败: {e}")
+                logger.error("Model list request failed")
                 return None
 
     async def generate_content(
@@ -93,7 +93,7 @@ class GeminiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers()
 
@@ -102,11 +102,7 @@ class GeminiApiClient(ApiClient):
             response = await client.post(url, json=payload, headers=headers)
 
             if response.status_code != 200:
-                error_content = response.text
-                logger.error(
-                    f"API call failed - Status: {response.status_code}, Content: {error_content}"
-                )
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             response_data = response.json()
 
             # 检查响应结构的基本信息
@@ -127,7 +123,7 @@ class GeminiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers()
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
@@ -136,9 +132,7 @@ class GeminiApiClient(ApiClient):
                 method="POST", url=url, json=payload, headers=headers
             ) as response:
                 if response.status_code != 200:
-                    error_content = await response.aread()
-                    error_msg = error_content.decode("utf-8")
-                    raise Exception(response.status_code, error_msg)
+                    raise ProviderFailure.from_response(response)
                 async for line in response.aiter_lines():
                     yield line
 
@@ -154,15 +148,14 @@ class GeminiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for counting tokens: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers()
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
             url = f"{self.base_url}/models/{model}:countTokens?key={api_key}"
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
 
     async def embed_content(
@@ -178,18 +171,14 @@ class GeminiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for embedding: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers()
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
             url = f"{self.base_url}/models/{model}:embedContent?key={api_key}"
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                logger.error(
-                    f"Embedding API call failed - Status: {response.status_code}, Content: {error_content}"
-                )
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
 
     async def batch_embed_contents(
@@ -205,18 +194,14 @@ class GeminiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for batch embedding: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers()
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
             url = f"{self.base_url}/models/{model}:batchEmbedContents?key={api_key}"
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                logger.error(
-                    f"Batch embedding API call failed - Status: {response.status_code}, Content: {error_content}"
-                )
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
 
 
@@ -231,7 +216,7 @@ class OpenaiApiClient(ApiClient):
         headers = {"Authorization": f"Bearer {api_key}"}
         if settings.CUSTOM_HEADERS:
             headers.update(settings.CUSTOM_HEADERS)
-            logger.info(f"Using custom headers: {settings.CUSTOM_HEADERS}")
+            logger.debug("Custom headers configured")
         return headers
 
     async def get_models(self, api_key: str) -> Dict[str, Any]:
@@ -243,15 +228,14 @@ class OpenaiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers(api_key)
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
             url = f"{self.base_url}/openai/models"
             response = await client.get(url, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
 
     async def generate_content(
@@ -267,15 +251,14 @@ class OpenaiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers(api_key)
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
             url = f"{self.base_url}/openai/chat/completions"
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
 
     async def stream_generate_content(
@@ -288,7 +271,7 @@ class OpenaiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers(api_key)
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
@@ -297,9 +280,7 @@ class OpenaiApiClient(ApiClient):
                 method="POST", url=url, json=payload, headers=headers
             ) as response:
                 if response.status_code != 200:
-                    error_content = await response.aread()
-                    error_msg = error_content.decode("utf-8")
-                    raise Exception(response.status_code, error_msg)
+                    raise ProviderFailure.from_response(response)
                 async for line in response.aiter_lines():
                     yield line
 
@@ -314,7 +295,7 @@ class OpenaiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers(api_key)
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
@@ -325,8 +306,7 @@ class OpenaiApiClient(ApiClient):
             }
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
 
     async def generate_images(
@@ -340,13 +320,12 @@ class OpenaiApiClient(ApiClient):
                 proxy_to_use = settings.PROXIES[hash(api_key) % len(settings.PROXIES)]
             else:
                 proxy_to_use = random.choice(settings.PROXIES)
-            logger.info(f"Using proxy for getting models: {proxy_to_use}")
+            logger.debug("Configured proxy selected")
 
         headers = self._prepare_headers(api_key)
         async with httpx.AsyncClient(timeout=timeout, proxy=proxy_to_use) as client:
             url = f"{self.base_url}/openai/images/generations"
             response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
-                error_content = response.text
-                raise Exception(response.status_code, error_content)
+                raise ProviderFailure.from_response(response)
             return response.json()
