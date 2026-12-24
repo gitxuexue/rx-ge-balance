@@ -1,3 +1,13 @@
+# RX Balance · Gemini 网关驾驶舱
+
+**本地优先、可解释的网关实验室，无需密钥即可演练。**
+
+[特色分支快速入门与当前能力](README-FLIGHT-DECK.md) · `python flightdeck.py` · `http://127.0.0.1:8766`
+
+这是 [Gemini Balance](https://github.com/snailyp/gemini-balance) 的独立非商业特色分支 `rx-flight-deck`，保留原作者归属及 [CC BY-NC 4.0](LICENSE) 许可。驾驶舱演练仅使用合成事件，不发送真实请求；生产网关安全改造尚在推进。下方保留上游原有文档供参考。
+
+---
+
 # Gemini Balance - Gemini API 代理和负载均衡器
 
 <p align="center">

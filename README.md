@@ -1,5 +1,16 @@
 [Read this document in Chinese](README_ZH.md)
 
+# RX Balance · Gemini Gateway Flight Deck
+
+**A local-first, explainable gateway lab. No API key needed for the demo.**
+
+[Flight Deck quick start and current scope](README-FLIGHT-DECK.md) · `python flightdeck.py` · `http://127.0.0.1:8766`
+
+This is the independent `rx-flight-deck` branch of the noncommercial [Gemini Balance](https://github.com/snailyp/gemini-balance) derivative, retaining upstream attribution and [CC BY-NC 4.0](LICENSE). The interactive demo uses synthetic events, not live requests. The upstream gateway's production hardening is still in progress; the original documentation below is retained for reference.
+
+---
+
+
 # Gemini Balance - Gemini API Proxy and Load Balancer
 
 <p align="center">
