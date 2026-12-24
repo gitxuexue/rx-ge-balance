@@ -2,6 +2,7 @@ import datetime
 import time
 from typing import Any, AsyncGenerator, Dict, Union
 
+from app.handler.error_handler import safe_failure
 from app.config.config import settings
 from app.database.services import (
     add_error_log,
@@ -78,8 +79,9 @@ class OpenAICompatiableService:
             return response
         except Exception as e:
             is_success = False
-            status_code = e.args[0]
-            error_log_msg = e.args[1]
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
             logger.error(f"Normal API call failed with error: {error_log_msg}")
 
             await add_error_log(
@@ -90,7 +92,7 @@ class OpenAICompatiableService:
                 error_code=status_code,
                 request_msg=request if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
             )
-            raise e
+            raise failure from None
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
@@ -107,77 +109,54 @@ class OpenAICompatiableService:
         self, model: str, payload: dict, api_key: str
     ) -> AsyncGenerator[str, None]:
         """处理流式聊天完成，添加重试逻辑"""
-        retries = 0
-        max_retries = settings.MAX_RETRIES
         is_success = False
         status_code = None
         final_api_key = api_key
 
-        while retries < max_retries:
-            start_time = time.perf_counter()
-            request_datetime = datetime.datetime.now()
-            current_attempt_key = api_key
-            final_api_key = current_attempt_key
-            try:
-                async for line in self.api_client.stream_generate_content(
-                    payload, current_attempt_key
-                ):
-                    if line.startswith("data:"):
-                        # print(line)
-                        yield line + "\n\n"
-                logger.info("Streaming completed successfully")
-                is_success = True
-                status_code = 200
-                break
-            except Exception as e:
-                retries += 1
-                is_success = False
-                status_code = e.args[0]
-                error_log_msg = e.args[1]
-                logger.warning(
-                    f"Streaming API call failed with error: {error_log_msg}. Attempt {retries} of {max_retries}"
-                )
+        start_time = time.perf_counter()
+        request_datetime = datetime.datetime.now()
+        current_attempt_key = api_key
+        final_api_key = current_attempt_key
+        try:
+            async for line in self.api_client.stream_generate_content(
+                payload, current_attempt_key
+            ):
+                if line.startswith("data:"):
+                    # print(line)
+                    yield line + "\n\n"
+            logger.info("Streaming completed successfully")
+            is_success = True
+            status_code = 200
+        except Exception as e:
+            is_success = False
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
+            logger.warning(
+                f"Streaming API call failed with error: {error_log_msg}"
+            )
 
-                await add_error_log(
-                    gemini_key=current_attempt_key,
-                    model_name=model,
-                    error_type="openai-compatiable-stream",
-                    error_log=error_log_msg,
-                    error_code=status_code,
-                    request_msg=(
-                        payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None
-                    ),
-                    request_datetime=request_datetime,
-                )
+            await add_error_log(
+                gemini_key=current_attempt_key,
+                model_name=model,
+                error_type="openai-compatiable-stream",
+                error_log=error_log_msg,
+                error_code=status_code,
+                request_msg=(
+                    payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None
+                ),
+                request_datetime=request_datetime,
+            )
 
-                if self.key_manager:
-                    api_key = await self.key_manager.handle_api_failure(
-                        current_attempt_key, retries
-                    )
-                    if api_key:
-                        logger.info(
-                            f"Switched to new API key: {redact_key_for_logging(api_key)}"
-                        )
-                    else:
-                        logger.error(
-                            f"No valid API key available after {retries} retries."
-                        )
-                        raise
-                else:
-                    logger.error("KeyManager not available for retry logic.")
-                    break
-
-                if retries >= max_retries:
-                    logger.error(f"Max retries ({max_retries}) reached for streaming.")
-                    raise
-            finally:
-                end_time = time.perf_counter()
-                latency_ms = int((end_time - start_time) * 1000)
-                await add_request_log(
-                    model_name=model,
-                    api_key=final_api_key,
-                    is_success=is_success,
-                    status_code=status_code,
-                    latency_ms=latency_ms,
-                    request_time=request_datetime,
-                )
+            raise failure from None
+        finally:
+            end_time = time.perf_counter()
+            latency_ms = int((end_time - start_time) * 1000)
+            await add_request_log(
+                model_name=model,
+                api_key=final_api_key,
+                is_success=is_success,
+                status_code=status_code,
+                latency_ms=latency_ms,
+                request_time=request_datetime,
+            )
