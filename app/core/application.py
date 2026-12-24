@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -57,8 +58,11 @@ def _start_scheduler():
     try:
         start_scheduler()
         logger.info("Scheduler started successfully.")
+        return True
     except Exception as e:
-        logger.error(f"Failed to start scheduler: {e}")
+        # Error text can contain configuration or credentials.
+        logger.error("Scheduler startup failed (%s)", type(e).__name__)
+        return False
 
 
 def _stop_scheduler():
@@ -86,28 +90,38 @@ async def _perform_update_check(app: FastAPI):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    Manages the application startup and shutdown events.
-
-    Args:
-        app: FastAPI应用实例
-    """
+    """Never serve a partially initialized data plane as healthy."""
+    app.state.ready = False
+    app.state.scheduler_status = "not_started"
     logger.info("Application starting up...")
     try:
-        await _setup_database_and_config(settings)
-        await _perform_update_check(app)
-        _start_scheduler()
+        try:
+            await _setup_database_and_config(settings)
+        except Exception as error:
+            logger.critical("Core initialization failed (%s)", type(error).__name__)
+            # Avoid printing upstream exception text (may contain credentials).
+            raise RuntimeError("Gateway core initialization failed") from None
 
-    except Exception as e:
-        logger.critical(
-            f"Critical error during application startup: {str(e)}", exc_info=True
-        )
+        # Release discovery is optional and must not indefinitely block startup.
+        try:
+            await asyncio.wait_for(_perform_update_check(app), timeout=5)
+        except Exception as error:
+            logger.warning("Optional update check unavailable (%s)", type(error).__name__)
 
-    yield
-
-    logger.info("Application shutting down...")
-    _stop_scheduler()
-    await _shutdown_database()
+        app.state.scheduler_status = "running" if _start_scheduler() else "degraded"
+        app.state.ready = True
+        yield
+    finally:
+        app.state.ready = False
+        logger.info("Application shutting down...")
+        try:
+            _stop_scheduler()
+        except Exception as error:
+            logger.warning("Scheduler shutdown failed (%s)", type(error).__name__)
+        try:
+            await _shutdown_database()
+        except Exception as error:
+            logger.error("Database cleanup failed (%s)", type(error).__name__)
 
 
 def create_app() -> FastAPI:
@@ -131,6 +145,8 @@ def create_app() -> FastAPI:
         from starlette.datastructures import State
 
         app.state = State()
+    app.state.ready = False
+    app.state.scheduler_status = "not_started"
     app.state.update_info = {
         "update_available": False,
         "latest_version": None,
