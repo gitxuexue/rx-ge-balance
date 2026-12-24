@@ -4,6 +4,7 @@ import datetime
 import time
 from typing import Any, Dict
 
+from app.handler.error_handler import safe_failure
 from app.config.config import settings
 from app.database.services import add_error_log, add_request_log
 from app.domain.gemini_models import GeminiBatchEmbedRequest, GeminiEmbedRequest
@@ -68,8 +69,9 @@ class GeminiEmbeddingService:
             return response
         except Exception as e:
             is_success = False
-            status_code = e.args[0]
-            error_log_msg = e.args[1]
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
             logger.error(f"Single embedding API call failed: {error_log_msg}")
 
             await add_error_log(
@@ -81,7 +83,7 @@ class GeminiEmbeddingService:
                 request_msg=payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
                 request_datetime=request_datetime,
             )
-            raise e
+            raise failure from None
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
@@ -114,8 +116,9 @@ class GeminiEmbeddingService:
             return response
         except Exception as e:
             is_success = False
-            status_code = e.args[0]
-            error_log_msg = e.args[1]
+            failure = safe_failure(e)
+            status_code = failure.status_code
+            error_log_msg = failure.detail
             logger.error(f"Batch embedding API call failed: {error_log_msg}")
 
             await add_error_log(
@@ -127,7 +130,7 @@ class GeminiEmbeddingService:
                 request_msg=payload if settings.ERROR_LOG_RECORD_REQUEST_BODY else None,
                 request_datetime=request_datetime,
             )
-            raise e
+            raise failure from None
         finally:
             end_time = time.perf_counter()
             latency_ms = int((end_time - start_time) * 1000)
