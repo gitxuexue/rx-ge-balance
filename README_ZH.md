@@ -28,6 +28,7 @@ python flightdeck.py
 | 错误边界 | 提供明确的状态码和经过脱敏的错误信息，保留有效的 Retry-After |
 | 请求交付 | 每次请求独立执行，不因失败自动改用其他凭据重发 |
 | 流式响应 | 首块之前失败保留 HTTP 状态；首块之后中断则返回终止错误，不重放 |
+| 图片输入 | 聊天转换支持有大小限制的 PNG、JPEG、WebP 内联数据，不由网关下载远程图片 |
 | 启动检查 | 区分进程存活与核心服务就绪 |
 | 协议层 | 继承 Gemini、OpenAI 兼容及 Vertex Express 聊天适配器，并加入针对性回归验证 |
 
@@ -47,12 +48,12 @@ python flightdeck.py
 安装 FastAPI 与 HTTPX 后，可运行针对性测试：
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary -v
 ```
 
-离线飞行台可以单独体验。真实网关仍在开发中，文件资源归属、外部 URL 限制、密钥存储、取消机制和完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
+离线飞行台可以单独体验。真实网关仍在开发中，文件资源归属、其余外部 URL 路径、密钥存储、取消机制和完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
 
-## 项目渊源
+## 贡献与致谢
 
 RX Balance 是基于 [Gemini Balance](https://github.com/snailyp/gemini-balance)（作者 snailyp 及其贡献者）二次开发、独立维护的衍生项目。我们保留原始代码渊源、Git 历史、署名及许可，感谢原作者为网关技术打下的基础。[上游 v2.2.8 基线](https://github.com/snailyp/gemini-balance/tree/5512f7ff218a85970ecb643e2d04e44e7de96efd) · [上游安装与配置说明](https://github.com/snailyp/gemini-balance/blob/5512f7ff218a85970ecb643e2d04e44e7de96efd/README_ZH.md)。
 

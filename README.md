@@ -28,6 +28,7 @@ The Flight Deck shows **synthetic**, repeatable events rather than real provider
 | Gateway boundary | Sanitized provider status; valid `Retry-After` is retained |
 | Request delivery | One attempt per decorated request; no automatic credential substitution after failure |
 | Streaming | Failure before first content retains its HTTP status; after content, emits a terminal error without replay |
+| Inline media | Chat conversion accepts bounded PNG, JPEG, and WebP data URLs; does not fetch remote image URLs |
 | Startup | Separate process liveness and initialization readiness checks |
 | Protocols | Inherited Gemini, OpenAI-compatible and Vertex Express chat adapters; targeted regression checks |
 
@@ -47,12 +48,12 @@ Flight Deck (offline)         Gateway (FastAPI)
 Local targeted tests, with FastAPI and HTTPX installed:
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary -v
 ```
 
-The gateway is under active development. Resource ownership, outbound URL restrictions, secret storage, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
+The gateway is under active development. Resource ownership, remaining outbound URL paths, secret storage, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
 
-## Origin and license
+## Credits and license
 
 RX Balance is an independently maintained **derivative** of [Gemini Balance](https://github.com/snailyp/gemini-balance) by snailyp and its contributors. It incorporates and modifies the upstream gateway; the original source, Git history and attribution are retained. Upstream baseline: [v2.2.8 source](https://github.com/snailyp/gemini-balance/tree/5512f7ff218a85970ecb643e2d04e44e7de96efd). For inherited installation and configuration details, see the [original upstream documentation](https://github.com/snailyp/gemini-balance/blob/5512f7ff218a85970ecb643e2d04e44e7de96efd/README.md).
 

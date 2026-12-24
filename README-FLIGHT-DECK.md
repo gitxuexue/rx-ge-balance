@@ -2,7 +2,7 @@
 
 **Gemini-first · Local-first · Explainable gateway experiments**
 
-RX Balance is an independent, noncommercial derivative of [Gemini Balance](https://github.com/snailyp/gemini-balance) by snailyp. This branch keeps the original attribution, CC BY-NC 4.0 license and upstream API implementation. The fork's main branch remains an upstream mirror.
+RX Balance is a local-first, noncommercial gateway experiment with a bilingual interactive Flight Deck. See [credits and source provenance](README.md#credits-and-license).
 
 ## Try the dashboard without a key
 
@@ -23,13 +23,17 @@ The gateway now reports provider HTTP failures using sanitized error messages, p
 # Offline simulator only
 python -m unittest tests.test_flightdeck -v
 # With FastAPI and httpx for isolated gateway regression tests
-python -m unittest tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery -v
+python -m unittest tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary -v
 ```
+
+## Inline image boundary
+
+The OpenAI-to-Gemini message converter uses inline PNG, JPEG or WebP base64 data URLs (up to 12 MiB per image). Structured or image-mode markdown remote image URLs return a clear 400 instead of being downloaded by the gateway. Oversized data returns 413. Ordinary text remains text. Media signatures are checked but are not full image decoding. Other outbound request paths still require review.
 
 ## What comes next
 
-The upstream proxy data plane is not represented as production-hardened. Remaining work includes authentic resource ownership, safe secret storage and redaction across logs and persistence, strict outbound URL policy, and comprehensive protocol, cancellation, and persistence verification. These are release gates before exposing the real gateway publicly. An optional read-only diagnostic MCP interface or agent-based explanation layer will be considered only when it adds value beyond deterministic diagnostics. Provider quotas and access rules must be respected.
+The upstream proxy data plane is not represented as production-hardened. Remaining work includes authentic resource ownership, safe secret storage and redaction across logs and persistence, remaining outbound URL policy, and comprehensive protocol, cancellation, and persistence verification. These are release gates before exposing the real gateway publicly. An optional read-only diagnostic MCP interface or agent-based explanation layer will be considered only when it adds value beyond deterministic diagnostics. Provider quotas and access rules must be respected.
 
-基于 Gemini Balance 的非商业特色分支。双语离线演练无需密钥，不会访问模型供应商，不会自动重试或切换凭据。实际生产网关的安全改造与完整协议兼容验证仍需逐步完成；请勿把合成演练统计当作真实请求数据。
+RX Balance 是一个非商业网关特色项目。双语离线演练无需密钥，不会访问模型供应商，不会自动重试或切换凭据。实际生产网关的安全改造与完整协议兼容验证仍需逐步完成；请勿把合成演练统计当作真实请求数据。
 
 License: [CC BY-NC 4.0](LICENSE). Original upstream and contributors retain attribution.

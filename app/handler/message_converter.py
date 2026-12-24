@@ -4,11 +4,10 @@ import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
-import requests
+from fastapi import HTTPException
 
 from app.core.constants import (
     AUDIO_FORMAT_TO_MIMETYPE,
-    DATA_URL_PATTERN,
     IMAGE_URL_PATTERN,
     MAX_AUDIO_SIZE_BYTES,
     MAX_VIDEO_SIZE_BYTES,
@@ -32,99 +31,60 @@ class MessageConverter(ABC):
         pass
 
 
-def _get_mime_type_and_data(base64_string):
-    """
-    从 base64 字符串中提取 MIME 类型和数据。
+MAX_INLINE_IMAGE_BYTES = 12 * 1024 * 1024
+SUPPORTED_INLINE_IMAGES = {"image/png", "image/jpeg", "image/webp"}
 
-    参数:
-        base64_string (str): 可能包含 MIME 类型信息的 base64 字符串
 
-    返回:
-        tuple: (mime_type, encoded_data)
-    """
-    # 检查字符串是否以 "data:" 格式开始
-    if base64_string.startswith("data:"):
-        # 提取 MIME 类型和数据
-        pattern = DATA_URL_PATTERN
-        match = re.match(pattern, base64_string)
-        if match:
-            mime_type = (
-                "image/jpeg" if match.group(1) == "image/jpg" else match.group(1)
-            )
-            encoded_data = match.group(2)
-            return mime_type, encoded_data
-
-    # 如果不是预期格式，假定它只是数据部分
-    return None, base64_string
+def _image_signature_matches(mime, data):
+    if mime == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime == "image/webp":
+        return data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    return False
 
 
 def _convert_image(image_url: str) -> Dict[str, Any]:
-    if image_url.startswith("data:image"):
-        mime_type, encoded_data = _get_mime_type_and_data(image_url)
-        return {"inline_data": {"mime_type": mime_type, "data": encoded_data}}
-    else:
-        encoded_data = _convert_image_to_base64(image_url)
-        return {"inline_data": {"mime_type": "image/png", "data": encoded_data}}
-
-
-def _convert_image_to_base64(url: str) -> str:
-    """
-    将图片URL转换为base64编码
-    Args:
-        url: 图片URL
-    Returns:
-        str: base64编码的图片数据
-    """
-    response = requests.get(url)
-    if response.status_code == 200:
-        # 将图片内容转换为base64
-        img_data = base64.b64encode(response.content).decode("utf-8")
-        return img_data
-    else:
-        raise Exception(f"Failed to fetch image: {response.status_code}")
+    """Accept bounded inline images; never resolve or download a client URL."""
+    if not isinstance(image_url, str) or not image_url.startswith("data:"):
+        raise HTTPException(
+            status_code=400,
+            detail="Remote image URLs are not fetched by this gateway. Submit an inline base64 image.",
+        )
+    header, separator, encoded = image_url.partition(",")
+    mime = header.removeprefix("data:").removesuffix(";base64").lower()
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if not separator or not header.endswith(";base64") or mime not in SUPPORTED_INLINE_IMAGES:
+        raise HTTPException(status_code=400, detail="Use a PNG, JPEG, or WebP base64 data URL.")
+    max_encoded = 4 * ((MAX_INLINE_IMAGE_BYTES + 2) // 3)
+    if len(encoded) > max_encoded:
+        raise HTTPException(status_code=413, detail="Inline image exceeds 12 MiB.")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid base64 image.") from None
+    if len(data) > MAX_INLINE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Inline image exceeds 12 MiB.")
+    if not _image_signature_matches(mime, data):
+        raise HTTPException(status_code=400, detail="Image data does not match its media type.")
+    return {"inline_data": {"mime_type": mime, "data": encoded}}
 
 
 def _process_text_with_image(text: str, model: str) -> List[Dict[str, Any]]:
-    """
-    处理可能包含图片URL的文本，提取图片并转换为base64
-
-    Args:
-        text: 可能包含图片URL的文本
-
-    Returns:
-        List[Dict[str, Any]]: 包含文本和图片的部分列表
-    """
-    # 如果模型名中没有包含image，当作普通文本处理
+    """Preserve ordinary text; image-mode markdown follows the same inline boundary."""
     if "image" not in model:
         return [{"text": text}]
     parts = []
-    img_url_match = re.search(IMAGE_URL_PATTERN, text)
-    if img_url_match:
-        # 提取URL
-        img_url = img_url_match.group(2)
-        # 先判断是否是base64url如果是，直接用，不过不是，再将URL对应的图片转换为base64
-        try:
-            base64_url_match = re.search(DATA_URL_PATTERN, img_url)
-            if base64_url_match:
-                parts.append(
-                    {
-                        "inline_data": {
-                            "mimeType": base64_url_match.group(1),
-                            "data": base64_url_match.group(2),
-                        }
-                    }
-                )
-            else:
-                base64_data = _convert_image_to_base64(img_url)
-                parts.append(
-                    {"inline_data": {"mimeType": "image/png", "data": base64_data}}
-                )
-        except Exception:
-            # 如果转换失败，回退到文本模式
-            parts.append({"text": text})
-    else:
-        # 没有图片URL，作为纯文本处理
-        parts.append({"text": text})
+    position = 0
+    for match in re.finditer(IMAGE_URL_PATTERN, text):
+        if match.start() > position:
+            parts.append({"text": text[position:match.start()]})
+        parts.append(_convert_image(match.group(2)))
+        position = match.end()
+    if position < len(text):
+        parts.append({"text": text[position:]})
     return parts
 
 
@@ -180,22 +140,11 @@ class OpenAIMessageConverter(MessageConverter):
 
                     if content_type == "text" and content_item.get("text"):
                         parts.append({"text": content_item["text"]})
-                    elif content_type == "image_url" and content_item.get(
-                        "image_url", {}
-                    ).get("url"):
-                        try:
-                            parts.append(
-                                _convert_image(content_item["image_url"]["url"])
-                            )
-                        except Exception as e:
-                            logger.error(
-                                f"Failed to convert image URL {content_item['image_url']['url']}: {e}"
-                            )
-                            parts.append(
-                                {
-                                    "text": f"[Error processing image: {content_item['image_url']['url']}]"
-                                }
-                            )
+                    elif content_type == "image_url":
+                        image = content_item.get("image_url")
+                        if not isinstance(image, dict) or not image.get("url"):
+                            raise HTTPException(status_code=400, detail="Image URL field is required.")
+                        parts.append(_convert_image(image["url"]))
                     elif content_type == "input_audio" and content_item.get(
                         "input_audio"
                     ):
