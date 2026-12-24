@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.config.config import settings
+from app.core.file_access import reject_file_references
 from app.core.constants import API_VERSION
 from app.core.security import SecurityService
 from app.domain.gemini_models import (
@@ -163,6 +164,7 @@ async def generate_content(
 
         # 所有原生TTS请求都使用TTS增强服务
         if is_native_tts:
+            reject_file_references(request.model_dump())
             try:
                 logger.info("Using native TTS enhanced service")
                 tts_service = await get_tts_chat_service(key_manager)
@@ -176,7 +178,7 @@ async def generate_content(
 
         # 使用标准服务处理所有其他请求（非TTS）
         response = await chat_service.generate_content(
-            model=model_name, request=request, api_key=api_key
+            model=model_name, request=request, api_key=api_key, user_token=allowed_token
         )
         return response
 
@@ -208,7 +210,7 @@ async def stream_generate_content(
             )
 
         raw_stream = chat_service.stream_generate_content(
-            model=model_name, request=request, api_key=api_key
+            model=model_name, request=request, api_key=api_key, user_token=allowed_token
         )
         return await stream_response(raw_stream)
 
@@ -238,7 +240,7 @@ async def count_tokens(
             )
 
         response = await chat_service.count_tokens(
-            model=model_name, request=request, api_key=api_key
+            model=model_name, request=request, api_key=api_key, user_token=allowed_token
         )
         return response
 

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.handler.error_handler import safe_failure, ProviderFailure, handle_route_errors, retry_after, stream_response
 from app.handler.retry_handler import RetryHandler
+from app.core.file_access import resolve_file_key, reject_file_references
 
 
 class ProviderDelivery(unittest.IsolatedAsyncioTestCase):
@@ -90,9 +91,11 @@ class ProviderDelivery(unittest.IsolatedAsyncioTestCase):
                 namespace = dict(
                     datetime=datetime, time=time, json=json, settings=types.SimpleNamespace(
                         FAKE_STREAM_ENABLED=False, STREAM_OPTIMIZER_ENABLED=False, ERROR_LOG_RECORD_REQUEST_BODY=False,
+                        BASE_URL="https://provider.invalid/v1beta",
                     ),
                     safe_failure=safe_failure, logger=Mock(), add_error_log=AsyncMock(), add_request_log=AsyncMock(),
-                    _build_payload=lambda *_: {}, _extract_file_references=lambda _: [],
+                    _build_payload=lambda *_: {}, resolve_file_key=resolve_file_key, reject_file_references=reject_file_references,
+                    get_owned_file_record_by_name=AsyncMock(),
                 )
                 tree = ast.parse((root / filename).read_text())
                 node = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == method)

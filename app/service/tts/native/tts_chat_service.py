@@ -8,6 +8,7 @@ import time
 from typing import Any, Dict
 
 from app.config.config import settings
+from app.core.file_access import reject_file_references
 from app.database.services import add_error_log, add_request_log
 from app.domain.gemini_models import GeminiRequest
 from app.log.logger import get_gemini_logger
@@ -40,6 +41,7 @@ class TTSGeminiChatService(GeminiChatService):
         """
         生成内容，支持TTS
         """
+        reject_file_references(request.model_dump())
         try:
             # 添加调试日志
             logger.info(f"TTS request model: {model}")

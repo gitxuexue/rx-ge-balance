@@ -2,14 +2,14 @@
 
 import datetime
 import json
-import re
 import time
 from typing import Any, AsyncGenerator, Dict, List
 
 from app.handler.error_handler import safe_failure
 from app.config.config import settings
+from app.core.file_access import resolve_file_key
 from app.core.constants import GEMINI_2_FLASH_EXP_SAFETY_SETTINGS
-from app.database.services import add_error_log, add_request_log, get_file_api_key
+from app.database.services import add_error_log, add_request_log, get_owned_file_record_by_name
 from app.domain.gemini_models import GeminiRequest
 from app.handler.response_handler import GeminiResponseHandler
 from app.handler.stream_optimizer import gemini_optimizer
@@ -29,32 +29,6 @@ def _has_image_parts(contents: List[Dict[str, Any]]) -> bool:
                 if "image_url" in part or "inline_data" in part:
                     return True
     return False
-
-
-def _extract_file_references(contents: List[Dict[str, Any]]) -> List[str]:
-    """從內容中提取文件引用"""
-    file_names = []
-    for content in contents:
-        if "parts" in content:
-            for part in content["parts"]:
-                if not isinstance(part, dict) or "fileData" not in part:
-                    continue
-                file_data = part["fileData"]
-                if "fileUri" not in file_data:
-                    continue
-                file_uri = file_data["fileUri"]
-                # 從 URI 中提取文件名
-                # 1. https://generativelanguage.googleapis.com/v1beta/files/{file_id}
-                match = re.match(
-                    rf"{re.escape(settings.BASE_URL)}/(files/.*)", file_uri
-                )
-                if not match:
-                    logger.warning(f"Invalid file URI: {file_uri}")
-                    continue
-                file_id = match.group(1)
-                file_names.append(file_id)
-                logger.info(f"Found file reference: {file_id}")
-    return file_names
 
 
 def _clean_json_schema_properties(obj: Any) -> Any:
@@ -334,23 +308,12 @@ class GeminiChatService:
         return response_copy
 
     async def generate_content(
-        self, model: str, request: GeminiRequest, api_key: str
+        self, model: str, request: GeminiRequest, api_key: str, user_token: str = None
     ) -> Dict[str, Any]:
         """生成内容"""
-        # 檢查並獲取文件專用的 API key（如果有文件）
-        file_names = _extract_file_references(request.model_dump().get("contents", []))
-        if file_names:
-            logger.info(f"Request contains file references: {file_names}")
-            file_api_key = await get_file_api_key(file_names[0])
-            if file_api_key:
-                logger.info(
-                    f"Found API key for file {file_names[0]}: {redact_key_for_logging(file_api_key)}"
-                )
-                api_key = file_api_key  # 使用文件的 API key
-            else:
-                logger.warning(
-                    f"No API key found for file {file_names[0]}, using default key: {redact_key_for_logging(api_key)}"
-                )
+        api_key = await resolve_file_key(
+            request.model_dump(), settings.BASE_URL, api_key, user_token, get_owned_file_record_by_name
+        )
 
         payload = _build_payload(model, request)
         start_time = time.perf_counter()
@@ -394,9 +357,12 @@ class GeminiChatService:
             )
 
     async def count_tokens(
-        self, model: str, request: GeminiRequest, api_key: str
+        self, model: str, request: GeminiRequest, api_key: str, user_token: str = None
     ) -> Dict[str, Any]:
         """计算token数量"""
+        api_key = await resolve_file_key(
+            request.model_dump(), settings.BASE_URL, api_key, user_token, get_owned_file_record_by_name
+        )
         # countTokens API只需要contents
         payload = {
             "contents": _filter_empty_parts(request.model_dump().get("contents", []))
@@ -441,23 +407,12 @@ class GeminiChatService:
             )
 
     async def stream_generate_content(
-        self, model: str, request: GeminiRequest, api_key: str
+        self, model: str, request: GeminiRequest, api_key: str, user_token: str = None
     ) -> AsyncGenerator[str, None]:
         """流式生成内容"""
-        # 檢查並獲取文件專用的 API key（如果有文件）
-        file_names = _extract_file_references(request.model_dump().get("contents", []))
-        if file_names:
-            logger.info(f"Request contains file references: {file_names}")
-            file_api_key = await get_file_api_key(file_names[0])
-            if file_api_key:
-                logger.info(
-                    f"Found API key for file {file_names[0]}: {redact_key_for_logging(file_api_key)}"
-                )
-                api_key = file_api_key  # 使用文件的 API key
-            else:
-                logger.warning(
-                    f"No API key found for file {file_names[0]}, using default key: {redact_key_for_logging(api_key)}"
-                )
+        api_key = await resolve_file_key(
+            request.model_dump(), settings.BASE_URL, api_key, user_token, get_owned_file_record_by_name
+        )
 
         payload = _build_payload(model, request)
         is_success = False

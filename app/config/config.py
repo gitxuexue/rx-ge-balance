@@ -146,7 +146,6 @@ class Settings(BaseSettings):
     # Files API
     FILES_CLEANUP_ENABLED: bool = True
     FILES_CLEANUP_INTERVAL_HOURS: int = 1
-    FILES_USER_ISOLATION_ENABLED: bool = True
 
     # Admin Session Configuration
     ADMIN_SESSION_EXPIRE: int = Field(

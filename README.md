@@ -29,10 +29,13 @@ The Flight Deck shows **synthetic**, repeatable events rather than real provider
 | Request delivery | One attempt per decorated request; no automatic credential substitution after failure |
 | Streaming | Failure before first content retains its HTTP status; after content, emits a terminal error without replay |
 | Inline media | Chat conversion accepts bounded PNG, JPEG, and WebP data URLs; does not fetch remote image URLs |
+| Files | Mandatory per-client ownership on native Gemini file routes and references; opaque resumable sessions |
 | Startup | Separate process liveness and initialization readiness checks |
 | Protocols | Inherited Gemini, OpenAI-compatible and Vertex Express chat adapters; targeted regression checks |
 
 The design keeps ordinary gateway execution deterministic. Agent frameworks may eventually assist with optional diagnostic explanations, not control credentials or reissue failed generation requests.
+
+Native Files requests authenticate with the same gateway client credential on every start, chunk, status, metadata, listing, deletion and chat reference. The returned upload URL contains only a local session ID; send the credential again in `x-goog-api-key` (or `key`). Sessions expire in one hour and cannot be replayed after finalization. Multiple file references must belong to the same client and provider credential; unknown, expired or foreign references do not fall back to another credential. Unbound records must be uploaded again. New file ownership records store a credential fingerprint; old token-bound records remain readable by their original client. This is not encrypted provider-key storage.
 
 ## Engineering
 
@@ -48,10 +51,10 @@ Flight Deck (offline)         Gateway (FastAPI)
 Local targeted tests, with FastAPI and HTTPX installed:
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access -v
 ```
 
-The gateway is under active development. Resource ownership, remaining outbound URL paths, secret storage, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
+The gateway is under active development. Remaining outbound URL paths, legacy and provider-secret storage, actual provider/SDK integration, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
 
 ## Credits and license
 

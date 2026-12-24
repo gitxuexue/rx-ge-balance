@@ -5,7 +5,6 @@ from typing import Optional
 from fastapi import APIRouter, Request, Query, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
 
-from app.config.config import settings
 from app.domain.file_models import (
     FileMetadata, 
     ListFilesResponse, 
@@ -15,7 +14,6 @@ from app.log.logger import get_files_logger
 from app.core.security import SecurityService
 from app.service.files.files_service import get_files_service
 from app.service.files.file_upload_handler import get_upload_handler
-from app.utils.helpers import redact_key_for_logging
 
 logger = get_files_logger()
 
@@ -33,15 +31,14 @@ async def upload_file_init(
     x_goog_upload_header_content_type: Optional[str] = Header(None),
 ):
     """初始化文件上传"""
-    logger.debug(f"Upload file request: {request.method=}, {request.url=}, {auth_token=}, {x_goog_upload_protocol=}, {x_goog_upload_command=}, {x_goog_upload_header_content_length=}, {x_goog_upload_header_content_type=}")
+    logger.debug("Upload file request")
     
     # 檢查是否是實際的上傳請求（有 upload_id）
-    if request.query_params.get("upload_id") and x_goog_upload_command in ["upload", "upload, finalize"]:
+    if request.query_params.get("upload_id"):
         logger.debug("This is an upload request, not initialization. Redirecting to handle_upload.")
         return await handle_upload(
             upload_path="v1beta/files",
             request=request,
-            key=request.query_params.get("key"),
             auth_token=auth_token
         )
     
@@ -53,7 +50,6 @@ async def upload_file_init(
         
         # 构建请求主机 URL
         request_host = f"{request.url.scheme}://{request.url.netloc}"
-        logger.info(f"Request host: {request_host}")
         
         # 准备请求头
         headers = {
@@ -75,10 +71,6 @@ async def upload_file_init(
             request_host=request_host  # 傳遞請求主機
         )
 
-        logger.info(f"Upload initialization response: {response_data}")
-        logger.info(f"Upload initialization response headers: {response_headers}")
-        
-        logger.info(f"Upload initialization response headers: {response_data}")
         # 返回响应
         return JSONResponse(
             content=response_data,
@@ -92,7 +84,7 @@ async def upload_file_init(
             status_code=e.status_code
         )
     except Exception as e:
-        logger.error(f"Unexpected error in upload initialization: {str(e)}")
+        logger.error("Unexpected error in upload initialization")
         return JSONResponse(
             content={"error": {"message": "Internal server error"}},
             status_code=500
@@ -106,10 +98,10 @@ async def list_files(
     auth_token: str = Depends(security_service.verify_key_or_goog_api_key)
 ) -> ListFilesResponse:
     """列出文件"""
-    logger.debug(f"List files: {page_size=}, {page_token=}, {auth_token=}")
+    logger.debug("List owned files")
     try:
-        # 使用认证 token 作为 user_token（如果启用用户隔离）
-        user_token = auth_token if settings.FILES_USER_ISOLATION_ENABLED else None
+        # 文件隔离始终启用
+        user_token = auth_token
         # 调用服务
         files_service = await get_files_service()
         return await files_service.list_files(
@@ -125,7 +117,7 @@ async def list_files(
             status_code=e.status_code
         )
     except Exception as e:
-        logger.error(f"Unexpected error in list files: {str(e)}")
+        logger.error("Unexpected error in list files")
         return JSONResponse(
             content={"error": {"message": "Internal server error"}},
             status_code=500
@@ -138,7 +130,7 @@ async def get_file(
     auth_token: str = Depends(security_service.verify_key_or_goog_api_key)
 ) -> FileMetadata:
     """获取文件信息"""
-    logger.debug(f"Get file request: {file_id=}, {auth_token=}")
+    logger.debug("Get owned file")
     try:
         # 使用认证 token 作为 user_token
         user_token = auth_token
@@ -153,7 +145,7 @@ async def get_file(
             status_code=e.status_code
         )
     except Exception as e:
-        logger.error(f"Unexpected error in get file: {str(e)}")
+        logger.error("Unexpected error in get file")
         return JSONResponse(
             content={"error": {"message": "Internal server error"}},
             status_code=500
@@ -166,7 +158,7 @@ async def delete_file(
     auth_token: str = Depends(security_service.verify_key_or_goog_api_key)
 ) -> DeleteFileResponse:
     """删除文件"""
-    logger.info(f"Delete file: {file_id=}, {auth_token=}")
+    logger.info("Delete owned file")
     try:
         # 使用认证 token 作为 user_token
         user_token = auth_token
@@ -186,7 +178,7 @@ async def delete_file(
             status_code=e.status_code
         )
     except Exception as e:
-        logger.error(f"Unexpected error in delete file: {str(e)}")
+        logger.error("Unexpected error in delete file")
         return JSONResponse(
             content={"error": {"message": "Internal server error"}},
             status_code=500
@@ -198,41 +190,22 @@ async def delete_file(
 async def handle_upload(
     upload_path: str,
     request: Request,
-    key: Optional[str] = Query(None),  # 從查詢參數獲取 key
     auth_token: str = Depends(security_service.verify_key_or_goog_api_key)
 ):
     """处理文件上传请求"""
     try:
-        logger.info(f"Handling upload request: {request.method} {upload_path}, key={redact_key_for_logging(key)}")
-        
-        # 從查詢參數獲取 upload_id
+        if upload_path not in ("v1beta/files",):
+            raise HTTPException(status_code=404, detail="Upload session not found")
         upload_id = request.query_params.get("upload_id")
         if not upload_id:
             raise HTTPException(status_code=400, detail="Missing upload_id")
-        
-        # 從 session 獲取真實的 API key
         files_service = await get_files_service()
-        session_info = await files_service.get_upload_session(upload_id)
+        session_info = await files_service.get_upload_session(upload_id, auth_token)
         if not session_info:
-            logger.error(f"No session found for upload_id: {upload_id}")
             raise HTTPException(status_code=404, detail="Upload session not found")
-        
-        real_api_key = session_info["api_key"]
-        original_upload_url = session_info["upload_url"]
-        
-        # 使用真實的 API key 構建完整的 Google 上傳 URL
-        # 保留原始 URL 的所有參數，但使用真實的 API key
-        upload_url = original_upload_url
-        logger.info(f"Using real API key for upload: {redact_key_for_logging(real_api_key)}")
-        
-        # 代理上传请求
-        upload_handler = get_upload_handler()
-        return await upload_handler.proxy_upload_request(
-            request=request,
-            upload_url=upload_url,
-            files_service=files_service
+        return await get_upload_handler().proxy_upload_request(
+            request=request, session_id=upload_id, session_info=session_info, files_service=files_service, user_token=auth_token
         )
-        
     except HTTPException as e:
         logger.error(f"Upload handling failed: {e.detail}")
         return JSONResponse(
@@ -240,7 +213,7 @@ async def handle_upload(
             status_code=e.status_code
         )
     except Exception as e:
-        logger.error(f"Unexpected error in upload handling: {str(e)}")
+        logger.error("Unexpected error in upload handling")
         return JSONResponse(
             content={"error": {"message": "Internal server error"}},
             status_code=500

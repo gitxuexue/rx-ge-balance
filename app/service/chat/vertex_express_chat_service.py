@@ -7,6 +7,7 @@ from typing import Any, AsyncGenerator, Dict, List
 
 from app.handler.error_handler import safe_failure
 from app.config.config import settings
+from app.core.file_access import reject_file_references
 from app.core.constants import GEMINI_2_FLASH_EXP_SAFETY_SETTINGS
 from app.database.services import add_error_log, add_request_log
 from app.domain.gemini_models import GeminiRequest
@@ -264,6 +265,7 @@ class GeminiChatService:
         self, model: str, request: GeminiRequest, api_key: str
     ) -> Dict[str, Any]:
         """生成内容"""
+        reject_file_references(request.model_dump())
         payload = _build_payload(model, request)
         start_time = time.perf_counter()
         request_datetime = datetime.datetime.now()
@@ -309,6 +311,7 @@ class GeminiChatService:
         self, model: str, request: GeminiRequest, api_key: str
     ) -> AsyncGenerator[str, None]:
         """流式生成内容"""
+        reject_file_references(request.model_dump())
         payload = _build_payload(model, request)
         is_success = False
         status_code = None

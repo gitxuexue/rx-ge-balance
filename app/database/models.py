@@ -99,7 +99,7 @@ class FileRecord(Base):
     upload_url = Column(Text, nullable=True, comment="临时上传 URL（用于分块上传）")
     
     # 额外信息
-    user_token = Column(String(100), nullable=True, comment="上传用户的 token")
+    user_token = Column(String(100), nullable=True, comment="上传用户的凭据指纹（旧记录可能为原 token）")
     upload_completed = Column(DateTime, nullable=True, comment="上传完成时间")
     
     def __repr__(self):

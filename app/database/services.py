@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Union
 from sqlalchemy import asc, delete, desc, func, insert, select, update
 
 from app.database.connection import database
+from app.core.file_access import owner_candidates
 from app.database.models import ErrorLog, FileRecord, FileState, RequestLog, Settings
 from app.log.logger import get_database_logger
 from app.utils.helpers import redact_key_for_logging
@@ -597,7 +598,7 @@ async def create_file_record(
         # 返回创建的记录
         return await get_file_record_by_name(name)
     except Exception as e:
-        logger.error(f"Failed to create file record: {str(e)}")
+        logger.error("Failed to create file record")
         raise
 
 
@@ -616,7 +617,20 @@ async def get_file_record_by_name(name: str) -> Optional[Dict[str, Any]]:
         result = await database.fetch_one(query)
         return dict(result) if result else None
     except Exception as e:
-        logger.error(f"Failed to get file record by name {name}: {str(e)}")
+        logger.error("Failed to get file record by name")
+        raise
+
+
+async def get_owned_file_record_by_name(name: str, user_token: str) -> Optional[Dict[str, Any]]:
+    """Scope user-facing reads in the database before retrieving provider credentials."""
+    try:
+        query = select(FileRecord).where(
+            (FileRecord.name == name) & FileRecord.user_token.in_(owner_candidates(user_token))
+        )
+        result = await database.fetch_one(query)
+        return dict(result) if result else None
+    except Exception:
+        logger.error("Failed to get owned file record")
         raise
 
 
@@ -659,12 +673,12 @@ async def update_file_record_state(
         logger.warning(f"File record not found for update: {file_name}")
         return False
     except Exception as e:
-        logger.error(f"Failed to update file record state: {str(e)}")
+        logger.error("Failed to update file record state")
         return False
 
 
 async def list_file_records(
-    user_token: Optional[str] = None,
+    user_token: str,
     api_key: Optional[str] = None,
     page_size: int = 10,
     page_token: Optional[str] = None,
@@ -673,7 +687,7 @@ async def list_file_records(
     列出文件记录
 
     Args:
-        user_token: 用户 token（如果提供，只返回该用户的文件）
+        user_token: 已认证用户 token（必需；仅列出该用户的文件）
         api_key: API Key（如果提供，只返回使用该 key 的文件）
         page_size: 每页大小
         page_token: 分页标记（偏移量）
@@ -689,8 +703,7 @@ async def list_file_records(
             FileRecord.expiration_time > datetime.now(timezone.utc)
         )
 
-        if user_token:
-            query = query.where(FileRecord.user_token == user_token)
+        query = query.where(FileRecord.user_token.in_(owner_candidates(user_token)))
         if api_key:
             query = query.where(FileRecord.api_key == api_key)
 
@@ -700,7 +713,7 @@ async def list_file_records(
             try:
                 offset = int(page_token)
             except ValueError:
-                logger.warning(f"Invalid page token: {page_token}")
+                logger.warning("Invalid file page token")
                 offset = 0
 
         # 按ID升序排列，使用 OFFSET 和 LIMIT
@@ -730,7 +743,7 @@ async def list_file_records(
 
         return [dict(row) for row in results], next_page_token
     except Exception as e:
-        logger.error(f"Failed to list file records: {str(e)}")
+        logger.error("Failed to list file records")
         raise
 
 
@@ -749,7 +762,7 @@ async def delete_file_record(name: str) -> bool:
         await database.execute(query)
         return True
     except Exception as e:
-        logger.error(f"Failed to delete file record: {str(e)}")
+        logger.error("Failed to delete file record")
         return False
 
 
@@ -779,27 +792,5 @@ async def delete_expired_file_records() -> List[Dict[str, Any]]:
         logger.info(f"Deleted {len(expired_records)} expired file records")
         return [dict(record) for record in expired_records]
     except Exception as e:
-        logger.error(f"Failed to delete expired file records: {str(e)}")
-        raise
-
-
-async def get_file_api_key(name: str) -> Optional[str]:
-    """
-    获取文件对应的 API Key
-
-    Args:
-        name: 文件名称
-
-    Returns:
-        Optional[str]: API Key，如果文件不存在或已过期则返回 None
-    """
-    try:
-        query = select(FileRecord.api_key).where(
-            (FileRecord.name == name)
-            & (FileRecord.expiration_time > datetime.now(timezone.utc))
-        )
-        result = await database.fetch_one(query)
-        return result["api_key"] if result else None
-    except Exception as e:
-        logger.error(f"Failed to get file API key: {str(e)}")
+        logger.error("Failed to delete expired file records")
         raise

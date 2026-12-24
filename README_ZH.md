@@ -29,10 +29,13 @@ python flightdeck.py
 | 请求交付 | 每次请求独立执行，不因失败自动改用其他凭据重发 |
 | 流式响应 | 首块之前失败保留 HTTP 状态；首块之后中断则返回终止错误，不重放 |
 | 图片输入 | 聊天转换支持有大小限制的 PNG、JPEG、WebP 内联数据，不由网关下载远程图片 |
+| 文件资源 | 原生 Gemini 文件接口与文件引用强制按客户端隔离；可恢复上传使用不透明会话 |
 | 启动检查 | 区分进程存活与核心服务就绪 |
 | 协议层 | 继承 Gemini、OpenAI 兼容及 Vertex Express 聊天适配器，并加入针对性回归验证 |
 
 网关核心保持确定性。将来若引入智能体框架，重点是可选的诊断解释，而非让智能体控制凭据或自行重复提交生成任务。
+
+原生 Files 接口在初始化、分块、状态查询、查看、列表、删除和聊天引用时均须使用同一客户端凭据。返回的上传 URL 仅含本地会话 ID；后续请求通过 `x-goog-api-key`（或 `key`）再次认证。会话一小时失效，完成后不能重放。多文件引用需同属一个客户端及供应商凭据，未知、过期或他人的文件不会回退到其他密钥。历史无归属记录须重新上传；新记录只保存客户端凭据指纹，旧有明确归属的记录仍可由原客户端访问。供应商密钥加密存储仍需完善。
 
 ## 轻量工程结构
 
@@ -48,10 +51,10 @@ python flightdeck.py
 安装 FastAPI 与 HTTPX 后，可运行针对性测试：
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access -v
 ```
 
-离线飞行台可以单独体验。真实网关仍在开发中，文件资源归属、其余外部 URL 路径、密钥存储、取消机制和完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
+离线飞行台可以单独体验。真实网关仍在开发中，其余外部 URL 路径、历史及供应商密钥存储、真实供应商/SDK 集成、取消机制和完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
 
 ## 贡献与致谢
 
