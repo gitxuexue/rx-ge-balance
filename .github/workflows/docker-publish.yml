@@ -1,9 +1,9 @@
 name: Docker Image CI
 
+# The experimental RX branch should not publish images on every edit.
+# Manual execution is reserved for a deliberately validated release.
 on:
-  push:
-  pull_request:
-    branches: [ "main" ]
+  workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
