@@ -100,6 +100,7 @@ def setup_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content={"error": {"code": "http_error", "message": exc.detail}},
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -128,8 +129,8 @@ def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception):
         """处理通用异常"""
-        logger.exception(f"Unhandled Exception: {str(exc)}")
+        logger.error("Unhandled exception: %s", type(exc).__name__)
         return JSONResponse(
             status_code=500,
-            content=str(exc),
+            content={"error": {"code": "internal_error", "message": "Internal server error"}},
         )
