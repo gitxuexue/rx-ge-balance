@@ -2,6 +2,7 @@
 配置服务模块
 """
 
+import asyncio
 import datetime
 import json
 from typing import Any, Dict, List
@@ -27,17 +28,30 @@ logger = get_config_routes_logger()
 
 class ConfigService:
     """配置服务类，用于管理应用程序配置"""
+    _update_lock = asyncio.Lock()
 
     @staticmethod
     async def get_config() -> Dict[str, Any]:
-        return settings.model_dump()
+        result = settings.model_dump()
+        result["AUTH_TOKEN"] = ""  # write-only administrator credential
+        return result
 
     @staticmethod
     async def update_config(config_data: Dict[str, Any]) -> Dict[str, Any]:
-        for key, value in config_data.items():
-            if hasattr(settings, key):
-                setattr(settings, key, value)
-                logger.debug(f"Updated setting in memory: {key}")
+        async with ConfigService._update_lock:
+            return await ConfigService._apply_config(config_data)
+
+    @staticmethod
+    async def _apply_config(config_data: Dict[str, Any]) -> Dict[str, Any]:
+        if set(config_data) - set(ConfigSettings.model_fields):
+            raise ValueError("Unknown configuration field")
+        if "API_CORS_ORIGINS" in config_data:
+            raise ValueError("CORS origins are startup-environment only")
+        # Validate the complete candidate before persistence, then activate only upon commit.
+        new_config = ConfigSettings.model_validate({**settings.model_dump(), **config_data})
+        if not new_config.AUTH_TOKEN.strip() or new_config.AUTH_TOKEN in new_config.ALLOWED_TOKENS:
+            raise ValueError("Administrator and client credentials must be distinct")
+        config_data = {key: getattr(new_config, key) for key in config_data}
 
         # 获取现有设置
         existing_settings_raw: List[Dict[str, Any]] = await get_all_settings()
@@ -109,8 +123,11 @@ class ConfigService:
                             await database.execute(query=query_update)
                         logger.info(f"Updated {len(settings_to_update)} settings.")
             except Exception as e:
-                logger.error(f"Failed to bulk update/insert settings: {str(e)}")
+                logger.error("Failed to persist configuration")
                 raise
+
+        for key, value in config_data.items():
+            setattr(settings, key, value)
 
         # 重置并重新初始化 KeyManager
         try:
@@ -118,7 +135,7 @@ class ConfigService:
             await get_key_manager_instance(settings.API_KEYS, settings.VERTEX_API_KEYS)
             logger.info("KeyManager instance re-initialized with updated settings.")
         except Exception as e:
-            logger.error(f"Failed to re-initialize KeyManager: {str(e)}")
+            logger.error("Failed to re-initialize KeyManager")
 
         return await ConfigService.get_config()
 
@@ -135,15 +152,13 @@ class ConfigService:
 
         if len(updated_api_keys) < original_keys_count:
             # 密钥已找到并从列表中移除
-            settings.API_KEYS = updated_api_keys  # 首先更新内存中的 settings
-            # 使用 update_config 持久化更改，它同时处理数据库和 KeyManager
-            await ConfigService.update_config({"API_KEYS": settings.API_KEYS})
-            logger.info(f"密钥 '{key_to_delete}' 已成功删除。")
-            return {"success": True, "message": f"密钥 '{key_to_delete}' 已成功删除。"}
+            await ConfigService.update_config({"API_KEYS": updated_api_keys})
+            logger.info("Configured key deleted")
+            return {"success": True, "message": "Key deleted"}
         else:
             # 未找到密钥
-            logger.warning(f"尝试删除密钥 '{key_to_delete}'，但未找到该密钥。")
-            return {"success": False, "message": f"未找到密钥 '{key_to_delete}'。"}
+            logger.warning("Configured key not found")
+            return {"success": False, "message": "Key not found"}
 
     @staticmethod
     async def delete_selected_keys(keys_to_delete: List[str]) -> Dict[str, Any]:
@@ -166,14 +181,13 @@ class ConfigService:
                 not_found_keys.append(key_to_del)
 
         if deleted_count > 0:
-            settings.API_KEYS = current_api_keys
-            await ConfigService.update_config({"API_KEYS": settings.API_KEYS})
+            await ConfigService.update_config({"API_KEYS": current_api_keys})
             logger.info(
-                f"成功删除 {deleted_count} 个密钥。密钥: {keys_actually_removed}"
+                f"成功删除 {deleted_count} 个密钥。"
             )
             message = f"成功删除 {deleted_count} 个密钥。"
             if not_found_keys:
-                message += f" {len(not_found_keys)} 个密钥未找到: {not_found_keys}。"
+                message += f" {len(not_found_keys)} 个密钥未找到。"
             return {
                 "success": True,
                 "message": message,
@@ -183,7 +197,7 @@ class ConfigService:
         else:
             message = "没有密钥被删除。"
             if not_found_keys:
-                message = f"所有 {len(not_found_keys)} 个指定的密钥均未找到: {not_found_keys}。"
+                message = f"所有 {len(not_found_keys)} 个指定的密钥均未找到。"
             elif not keys_to_delete:
                 message = "未指定要删除的密钥。"
             logger.warning(message)
@@ -257,5 +271,10 @@ def _reload_settings():
     # 显式加载 .env 文件，覆盖现有环境变量
     load_dotenv(find_dotenv(), override=True)
     # 更新现有 settings 对象的属性，而不是新建实例
-    for key, value in ConfigSettings().model_dump().items():
-        setattr(settings, key, value)
+    restored = ConfigSettings()
+    # General configuration reset does not rotate authentication unexpectedly.
+    if settings.AUTH_TOKEN in restored.ALLOWED_TOKENS:
+        raise ValueError("Restored client credential conflicts with administrator")
+    for key, value in restored.model_dump().items():
+        if key not in ("AUTH_TOKEN", "API_CORS_ORIGINS"):
+            setattr(settings, key, value)

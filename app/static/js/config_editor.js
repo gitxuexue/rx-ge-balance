@@ -1927,7 +1927,7 @@ function collectFormData() {
 
   const checkboxes = document.querySelectorAll('input[type="checkbox"]');
   checkboxes.forEach((checkbox) => {
-    formData[checkbox.name] = checkbox.checked;
+    if (checkbox.name) formData[checkbox.name] = checkbox.checked;
   });
 
   const arrayContainers = document.querySelectorAll(".array-container");
@@ -2144,6 +2144,11 @@ async function saveConfig() {
     }
 
     const result = await response.json();
+    const adminField = document.getElementById("AUTH_TOKEN");
+    if (adminField) {
+      adminField.value = "";
+      adminField.removeAttribute("data-real-value");
+    }
 
     // 移除居中的 saveStatus 提示
 
@@ -2307,14 +2312,8 @@ function toggleScrollButtons() {
  * @returns {string} A randomly generated token.
  */
 function generateRandomToken() {
-  const characters =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
-  const length = 48;
-  let result = "sk-";
-  for (let i = 0; i < length; i++) {
-    result += characters.charAt(Math.floor(Math.random() * characters.length));
-  }
-  return result;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return "rx-" + Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
 }
 
 /**

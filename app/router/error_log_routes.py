@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from fastapi import (
+    Depends,
     APIRouter,
     Body,
     HTTPException,
@@ -17,11 +18,11 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
-from app.core.security import verify_auth_token
+from app.core.security import require_admin_session
 from app.log.logger import get_log_routes_logger
 from app.service.error_log import error_log_service
 
-router = APIRouter(prefix="/api/logs", tags=["logs"])
+router = APIRouter(prefix="/api/logs", tags=["logs"], dependencies=[Depends(require_admin_session)])
 
 logger = get_log_routes_logger()
 
@@ -83,10 +84,6 @@ async def get_error_logs_api(
     Returns:
         ErrorLogListResponse: An object containing the list of logs (with error_code) and the total count.
     """
-    auth_token = request.cookies.get("auth_token")
-    if not auth_token or not verify_auth_token(auth_token):
-        logger.warning("Unauthorized access attempt to error logs list")
-        raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
         result = await error_log_service.process_get_error_logs(
@@ -128,12 +125,6 @@ async def get_error_log_detail_api(request: Request, log_id: int = Path(..., ge=
     """
     根据日志 ID 获取错误日志的详细信息 (包括 error_log 和 request_msg)
     """
-    auth_token = request.cookies.get("auth_token")
-    if not auth_token or not verify_auth_token(auth_token):
-        logger.warning(
-            f"Unauthorized access attempt to error log details for ID: {log_id}"
-        )
-        raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
         log_details = await error_log_service.process_get_error_log_details(
@@ -165,10 +156,6 @@ async def lookup_error_log_by_info(
     """
     通过 key / 错误码 / 时间窗口 查找最匹配的一条错误日志详情。
     """
-    auth_token = request.cookies.get("auth_token")
-    if not auth_token or not verify_auth_token(auth_token):
-        logger.warning("Unauthorized access attempt to lookup error log by info")
-        raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
         detail = await error_log_service.process_find_error_log_by_info(
@@ -196,10 +183,6 @@ async def delete_error_logs_bulk_api(
     """
     批量删除错误日志 (异步)
     """
-    auth_token = request.cookies.get("auth_token")
-    if not auth_token or not verify_auth_token(auth_token):
-        logger.warning("Unauthorized access attempt to bulk delete error logs")
-        raise HTTPException(status_code=401, detail="Not authenticated")
 
     log_ids = payload.get("ids")
     if not log_ids:
@@ -226,10 +209,6 @@ async def delete_all_error_logs_api(request: Request):
     """
     删除所有错误日志 (异步)
     """
-    auth_token = request.cookies.get("auth_token")
-    if not auth_token or not verify_auth_token(auth_token):
-        logger.warning("Unauthorized access attempt to delete all error logs")
-        raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
         await error_log_service.process_delete_all_error_logs()
@@ -248,10 +227,6 @@ async def delete_error_log_api(request: Request, log_id: int = Path(..., ge=1)):
     """
     删除单个错误日志 (异步)
     """
-    auth_token = request.cookies.get("auth_token")
-    if not auth_token or not verify_auth_token(auth_token):
-        logger.warning(f"Unauthorized access attempt to delete error log ID: {log_id}")
-        raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
         success = await error_log_service.process_delete_error_log_by_id(log_id)

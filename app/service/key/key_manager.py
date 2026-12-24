@@ -70,7 +70,7 @@ class KeyManager:
                 logger.info(f"Reset failure count for key: {redact_key_for_logging(key)}")
                 return True
             logger.warning(
-                f"Attempt to reset failure count for non-existent key: {key}"
+                "Attempt to reset failure count for unknown key"
             )
             return False
 
@@ -82,7 +82,7 @@ class KeyManager:
                 logger.info(f"Reset failure count for Vertex key: {redact_key_for_logging(key)}")
                 return True
             logger.warning(
-                f"Attempt to reset failure count for non-existent Vertex key: {key}"
+                "Attempt to reset failure count for unknown Vertex key"
             )
             return False
 

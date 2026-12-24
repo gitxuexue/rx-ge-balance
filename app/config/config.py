@@ -155,11 +155,8 @@ class Settings(BaseSettings):
         description="Admin session expiration time in seconds (5 minutes to 24 hours)",
     )
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        # 设置默认AUTH_TOKEN（如果未提供）
-        if not self.AUTH_TOKEN and self.ALLOWED_TOKENS:
-            self.AUTH_TOKEN = self.ALLOWED_TOKENS[0]
+    ADMIN_COOKIE_SECURE: bool = False
+    API_CORS_ORIGINS: List[str] = []
 
 
 # 创建全局配置实例
@@ -297,6 +294,17 @@ def _parse_db_value(key: str, db_value: str, target_type: Type) -> Any:
         return db_value  # 解析失败则返回原始字符串
 
 
+def _select_admin_credential(stored, startup, clients):
+    """Recover a legacy blank/shared admin from an explicitly separate startup credential."""
+    def independent(value):
+        return isinstance(value, str) and bool(value.strip()) and value not in clients
+    if independent(stored):
+        return stored
+    if independent(startup):
+        return startup
+    return ""  # fail closed rather than making a client an administrator
+
+
 async def sync_initial_settings():
     """
     应用启动时同步配置：
@@ -311,7 +319,7 @@ async def sync_initial_settings():
     from app.database.connection import database
     from app.database.models import Settings as SettingsModel
 
-    global settings
+    startup_config = settings.model_dump()
     logger.info("Starting initial settings synchronization...")
 
     if not database.is_connected:
@@ -348,7 +356,7 @@ async def sync_initial_settings():
         updated_in_memory = False
 
         for key, db_value in db_settings_map.items():
-            if key == "DATABASE_TYPE":
+            if key in ("DATABASE_TYPE", "API_CORS_ORIGINS"):
                 logger.debug(
                     f"Skipping update of '{key}' in memory from database. "
                     "This setting is controlled by environment/dotenv."
@@ -387,25 +395,32 @@ async def sync_initial_settings():
 
                     except Exception as e:
                         logger.error(
-                            f"Error processing database setting for key '{key}': {e}"
+                            f"Error processing database setting for key '{key}'"
                         )
             else:
                 logger.warning(
                     f"Database setting '{key}' not found in Settings model definition. Ignoring."
                 )
 
-        # 如果内存中有更新，重新验证 Pydantic 模型（可选但推荐）
+        # A legacy shared/blank administrator is never silently promoted.
+        selected_admin = _select_admin_credential(
+            settings.AUTH_TOKEN, startup_config["AUTH_TOKEN"], settings.ALLOWED_TOKENS
+        )
+        if selected_admin != settings.AUTH_TOKEN:
+            settings.AUTH_TOKEN = selected_admin
+            updated_in_memory = True
         if updated_in_memory:
             try:
-                # 重新加载以确保类型转换和验证
-                settings = Settings(**settings.model_dump())
-                logger.info(
-                    "Settings object re-validated after merging database values."
-                )
-            except ValidationError as e:
-                logger.error(
-                    f"Validation error after merging database settings: {e}. Settings might be inconsistent."
-                )
+                validated = Settings.model_validate(settings.model_dump())
+                # Keep the singleton object used by other imported application modules.
+                for key, value in validated.model_dump().items():
+                    setattr(settings, key, value)
+                logger.info("Settings re-validated after merging database values")
+            except ValidationError:
+                for key, value in startup_config.items():
+                    setattr(settings, key, value)
+                logger.error("Stored settings failed validation; startup configuration retained")
+                return
 
         # 3. 将最终的内存 settings 同步回数据库
         final_memory_settings = settings.model_dump()
@@ -416,7 +431,7 @@ async def sync_initial_settings():
         existing_db_keys = set(db_settings_map.keys())
 
         for key, value in final_memory_settings.items():
-            if key == "DATABASE_TYPE":
+            if key in ("DATABASE_TYPE", "API_CORS_ORIGINS"):
                 logger.debug(
                     f"Skipping synchronization of '{key}' to database. "
                     "This setting is controlled by environment/dotenv."
@@ -510,7 +525,7 @@ async def sync_initial_settings():
                         )
             except Exception as e:
                 logger.error(
-                    f"Failed to sync settings to database during startup: {str(e)}"
+                    "Failed to sync settings to database during startup"
                 )
         else:
             logger.info(
@@ -521,7 +536,7 @@ async def sync_initial_settings():
         Logger.update_log_levels(final_memory_settings.get("LOG_LEVEL"))
 
     except Exception as e:
-        logger.error(f"An unexpected error occurred during initial settings sync: {e}")
+        logger.error("An unexpected error occurred during initial settings sync")
     finally:
         if database.is_connected:
             try:

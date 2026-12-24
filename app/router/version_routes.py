@@ -1,12 +1,13 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import Depends, APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Optional
 
+from app.core.security import require_admin_session
 from app.service.update.update_service import check_for_updates
 from app.utils.helpers import get_current_version
 from app.log.logger import get_update_logger
 
-router = APIRouter(prefix="/api/version", tags=["Version"])
+router = APIRouter(prefix="/api/version", tags=["Version"], dependencies=[Depends(require_admin_session)])
 logger = get_update_logger()
 
 class VersionInfo(BaseModel):

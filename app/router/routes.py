@@ -2,14 +2,18 @@
 路由配置模块，负责设置和配置应用程序的路由
 """
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config.config import settings
-from app.core.security import verify_auth_token
+from app.core.security import (
+    ADMIN_COOKIE, admin_cookie_secure, attach_admin_cookie, check_login_rate, clear_login_failures,
+    has_admin_session, record_login_failure, require_admin_session, require_same_origin, revoke_admin_session,
+)
 from app.log.logger import get_routes_logger
 from app.router import (
+    admin_key_routes,
     config_routes,
     error_log_routes,
     files_routes,
@@ -43,6 +47,7 @@ def setup_routers(app: FastAPI) -> None:
     app.include_router(openai_routes.router)
     app.include_router(gemini_routes.router)
     app.include_router(gemini_routes.router_v1beta)
+    app.include_router(admin_key_routes.router)
     app.include_router(config_routes.router)
     app.include_router(error_log_routes.router)
     app.include_router(scheduler_routes.router)
@@ -70,43 +75,45 @@ def setup_page_routes(app: FastAPI) -> None:
     @app.get("/", response_class=HTMLResponse)
     async def auth_page(request: Request):
         """认证页面"""
-        return templates.TemplateResponse("auth.html", {"request": request})
+        if has_admin_session(request):
+            return RedirectResponse(url="/keys", status_code=303)
+        return templates.TemplateResponse("auth.html", {"request": request,
+            "error": "管理员令牌无效或未独立配置。" if request.query_params.get("error") == "1" else None})
 
     @app.post("/auth")
     async def authenticate(request: Request):
-        """处理认证请求"""
+        """Create a bounded server-side session; never store the admin token in a cookie."""
+        require_same_origin(request)
+        check_login_rate(request)
         try:
             form = await request.form()
-            auth_token = form.get("auth_token")
-            if not auth_token:
-                logger.warning("Authentication attempt with empty token")
-                return RedirectResponse(url="/", status_code=302)
+            response = RedirectResponse(url="/keys", status_code=303)
+            attach_admin_cookie(response, request, form.get("auth_token"))
+            clear_login_failures(request)
+        except HTTPException:
+            record_login_failure(request)
+            return RedirectResponse(url="/?error=1", status_code=303)
+        except Exception:
+            record_login_failure(request)
+            logger.warning("Administrator sign-in failed")
+            return RedirectResponse(url="/?error=1", status_code=303)
+        return response
 
-            if verify_auth_token(auth_token):
-                logger.info("Successful authentication")
-                response = RedirectResponse(url="/keys", status_code=302)
-                response.set_cookie(
-                    key="auth_token",
-                    value=auth_token,
-                    httponly=True,
-                    max_age=settings.ADMIN_SESSION_EXPIRE,
-                )
-                return response
-            logger.warning("Failed authentication attempt with invalid token")
-            return RedirectResponse(url="/", status_code=302)
-        except Exception as e:
-            logger.error(f"Authentication error: {str(e)}")
-            return RedirectResponse(url="/", status_code=302)
+    @app.post("/logout", dependencies=[Depends(require_admin_session)])
+    async def logout(request: Request):
+        revoke_admin_session(request)
+        response = RedirectResponse(url="/", status_code=303)
+        response.delete_cookie(ADMIN_COOKIE, httponly=True, secure=admin_cookie_secure(request),
+                               samesite="strict", path="/")
+        response.delete_cookie("auth_token", path="/")
+        return response
 
     @app.get("/keys", response_class=HTMLResponse)
     async def keys_page(request: Request):
         """密钥管理页面"""
+        if not has_admin_session(request):
+            return RedirectResponse(url="/", status_code=302)
         try:
-            auth_token = request.cookies.get("auth_token")
-            if not auth_token or not verify_auth_token(auth_token):
-                logger.warning("Unauthorized access attempt to keys page")
-                return RedirectResponse(url="/", status_code=302)
-
             key_manager = await get_key_manager_instance()
             keys_status = await key_manager.get_keys_by_status()
             total_keys = len(keys_status["valid_keys"]) + len(
@@ -117,13 +124,14 @@ def setup_page_routes(app: FastAPI) -> None:
 
             stats_service = StatsService()
             api_stats = await stats_service.get_api_usage_stats()
-            logger.info(f"API stats retrieved: {api_stats}")
+            logger.info("API stats retrieved")
 
             logger.info(f"Keys status retrieved successfully. Total keys: {total_keys}")
             return templates.TemplateResponse(
                 "keys_status.html",
                 {
                     "request": request,
+                    "is_admin": True,
                     "valid_keys": {},
                     "invalid_keys": {},
                     "total_keys": total_keys,
@@ -133,13 +141,14 @@ def setup_page_routes(app: FastAPI) -> None:
                 },
             )
         except Exception as e:
-            logger.error(f"Error retrieving keys status or API stats: {str(e)}")
+            logger.error("Error retrieving keys status or API stats")
             # Even if there's an error, render the page with whatever data is available
             # or with empty/default values, so the frontend can still load.
             return templates.TemplateResponse(
                 "keys_status.html",
                 {
                     "request": request,
+                    "is_admin": True,
                     "valid_keys": {},
                     "invalid_keys": {},
                     "total_keys": 0,
@@ -157,15 +166,12 @@ def setup_page_routes(app: FastAPI) -> None:
     @app.get("/config", response_class=HTMLResponse)
     async def config_page(request: Request):
         """配置编辑页面"""
+        if not has_admin_session(request):
+            return RedirectResponse(url="/", status_code=302)
         try:
-            auth_token = request.cookies.get("auth_token")
-            if not auth_token or not verify_auth_token(auth_token):
-                logger.warning("Unauthorized access attempt to config page")
-                return RedirectResponse(url="/", status_code=302)
-
             logger.info("Config page accessed successfully")
             return templates.TemplateResponse(
-                "config_editor.html", {"request": request}
+                "config_editor.html", {"request": request, "is_admin": True}
             )
         except Exception as e:
             logger.error(f"Error accessing config page: {str(e)}")
@@ -174,14 +180,11 @@ def setup_page_routes(app: FastAPI) -> None:
     @app.get("/logs", response_class=HTMLResponse)
     async def logs_page(request: Request):
         """错误日志页面"""
+        if not has_admin_session(request):
+            return RedirectResponse(url="/", status_code=302)
         try:
-            auth_token = request.cookies.get("auth_token")
-            if not auth_token or not verify_auth_token(auth_token):
-                logger.warning("Unauthorized access attempt to logs page")
-                return RedirectResponse(url="/", status_code=302)
-
             logger.info("Logs page accessed successfully")
-            return templates.TemplateResponse("error_logs.html", {"request": request})
+            return templates.TemplateResponse("error_logs.html", {"request": request, "is_admin": True})
         except Exception as e:
             logger.error(f"Error accessing logs page: {str(e)}")
             raise
@@ -220,15 +223,10 @@ def setup_api_stats_routes(app: FastAPI) -> None:
         app: FastAPI应用程序实例
     """
 
-    @app.get("/api/stats/details")
+    @app.get("/api/stats/details", dependencies=[Depends(require_admin_session)])
     async def api_stats_details(request: Request, period: str):
         """获取指定时间段内的 API 调用详情"""
         try:
-            auth_token = request.cookies.get("auth_token")
-            if not auth_token or not verify_auth_token(auth_token):
-                logger.warning("Unauthorized access attempt to API stats details")
-                return {"error": "Unauthorized"}, 401
-
             logger.info(f"Fetching API call details for period: {period}")
             stats_service = StatsService()
             details = await stats_service.get_api_call_details(period)
@@ -237,24 +235,19 @@ def setup_api_stats_routes(app: FastAPI) -> None:
             logger.warning(
                 f"Invalid period requested for API stats details: {period} - {str(e)}"
             )
-            return {"error": str(e)}, 400
+            raise HTTPException(status_code=400, detail="Invalid period") from None
         except Exception as e:
             logger.error(
                 f"Error fetching API stats details for period {period}: {str(e)}"
             )
-            return {"error": "Internal server error"}, 500
+            raise HTTPException(status_code=500, detail="Statistics unavailable") from None
 
-    @app.get("/api/stats/attention-keys")
+    @app.get("/api/stats/attention-keys", dependencies=[Depends(require_admin_session)])
     async def api_stats_attention_keys(
         request: Request, limit: int = 20, status_code: int = 429
     ):
         """返回最近24小时指定错误码次数最多的Key（仅包含内存Key列表中的）。默认错误码429。"""
         try:
-            auth_token = request.cookies.get("auth_token")
-            if not auth_token or not verify_auth_token(auth_token):
-                logger.warning("Unauthorized access attempt to attention-keys")
-                return {"error": "Unauthorized"}, 401
-
             # 支持所有标准HTTP状态码范围
             # if not isinstance(status_code, int) or status_code < 100 or status_code > 599:
             #     return {"error": f"Unsupported status_code: {status_code}"}, 400
@@ -271,17 +264,12 @@ def setup_api_stats_routes(app: FastAPI) -> None:
             return data
         except Exception as e:
             logger.error(f"Error fetching attention keys: {e}")
-            return {"error": "Internal server error"}, 500
+            raise HTTPException(status_code=500, detail="Statistics unavailable") from None
 
-    @app.get("/api/stats/key-details")
+    @app.get("/api/stats/key-details", dependencies=[Depends(require_admin_session)])
     async def api_stats_key_details(request: Request, key: str, period: str):
         """获取指定密钥在指定时间段内的调用详情"""
         try:
-            auth_token = request.cookies.get("auth_token")
-            if not auth_token or not verify_auth_token(auth_token):
-                logger.warning("Unauthorized access attempt to API key stats details")
-                return {"error": "Unauthorized"}, 401
-
             logger.info(
                 f"Fetching key call details for key=...{key[-4:] if key else ''}, period: {period}"
             )
@@ -292,9 +280,9 @@ def setup_api_stats_routes(app: FastAPI) -> None:
             logger.warning(
                 f"Invalid period requested for key stats details: {period} - {str(e)}"
             )
-            return {"error": str(e)}, 400
+            raise HTTPException(status_code=400, detail="Invalid period") from None
         except Exception as e:
             logger.error(
                 f"Error fetching key stats details for period {period}: {str(e)}"
             )
-            return {"error": "Internal server error"}, 500
+            raise HTTPException(status_code=500, detail="Statistics unavailable") from None

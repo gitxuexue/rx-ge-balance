@@ -1035,8 +1035,8 @@ endblock %} {% block head_extra_styles %}
         <!-- 认证令牌 -->
         <div class="mb-6">
           <label for="AUTH_TOKEN" class="block font-semibold mb-2 text-gray-800"
-            >认证令牌
-            <i class="fas fa-question-circle text-gray-400 ml-1 cursor-help" title="用于API认证的令牌"></i>
+            >管理员专用令牌
+            <i class="fas fa-question-circle text-gray-400 ml-1 cursor-help" title="仅用于管理后台，不能与普通 API 令牌相同"></i>
           </label>
           <div class="flex items-center">
             <div
@@ -1047,7 +1047,7 @@ endblock %} {% block head_extra_styles %}
                 type="text"
                 id="AUTH_TOKEN"
                 name="AUTH_TOKEN"
-                placeholder="默认使用ALLOWED_TOKENS中的第一个"
+                placeholder="留空保留当前令牌，输入新值进行轮换"
                 class="array-input flex-grow px-3 py-2 rounded-l-md sensitive-input form-input-themed"
               />
               <button

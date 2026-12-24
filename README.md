@@ -30,12 +30,17 @@ The Flight Deck shows **synthetic**, repeatable events rather than real provider
 | Streaming | Failure before first content retains its HTTP status; after content, emits a terminal error without replay |
 | Inline media | Chat conversion accepts bounded PNG, JPEG, and WebP data URLs; does not fetch remote image URLs |
 | Files | Mandatory per-client ownership on native Gemini file routes and references; opaque resumable sessions |
+| Administration | Separate client and administrator credentials, expiring server-side sessions, same-origin mutations |
 | Startup | Separate process liveness and initialization readiness checks |
 | Protocols | Inherited Gemini, OpenAI-compatible and Vertex Express chat adapters; targeted regression checks |
 
 The design keeps ordinary gateway execution deterministic. Agent frameworks may eventually assist with optional diagnostic explanations, not control credentials or reissue failed generation requests.
 
 Native Files requests authenticate with the same gateway client credential on every start, chunk, status, metadata, listing, deletion and chat reference. The returned upload URL contains only a local session ID; send the credential again in `x-goog-api-key` (or `key`). Sessions expire in one hour and cannot be replayed after finalization. Multiple file references must belong to the same client and provider credential; unknown, expired or foreign references do not fall back to another credential. Unbound records must be uploaded again. New file ownership records store a credential fingerprint; old token-bound records remain readable by their original client. This is not encrypted provider-key storage.
+
+## Administrator and client API
+
+For the real gateway, configure different strong random values in `AUTH_TOKEN` (administrator only) and `ALLOWED_TOKENS` (client API only). Empty or shared admin credentials do not permit administration. Existing installations with a blank or shared database admin can recover by setting a distinct startup `AUTH_TOKEN`; existing distinct database admin settings retain priority. Use the login page on the same origin. A bounded server-side session expires, is revoked on logout, and is refreshed when the admin credential changes. The admin credential is write-only in configuration responses. Native key maintenance requires that session and uses JSON bodies for individual verify/reset operations, not credential-bearing URLs. Cookie-authenticated mutations require same-origin requests; CORS is disabled by default (optional exact startup-environment `API_CORS_ORIGINS`, no credentialed CORS). Use a single gateway process and HTTPS/trusted proxy configuration for non-local deployments. Gateway credentials and historical database records still need protected storage.
 
 ## Engineering
 
@@ -48,10 +53,10 @@ Flight Deck (offline)         Gateway (FastAPI)
                                provider adapter
 ```
 
-Local targeted tests, with FastAPI and HTTPX installed:
+Local targeted tests, with FastAPI, HTTPX and python-multipart installed:
 
 ```sh
-python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access -v
+python -m unittest tests.test_flightdeck tests.test_rx_security tests.test_rx_readiness tests.test_rx_delivery tests.test_rx_access_logs tests.test_rx_image_boundary tests.test_rx_file_access tests.test_rx_admin_boundary -v
 ```
 
 The gateway is under active development. Remaining outbound URL paths, legacy and provider-secret storage, actual provider/SDK integration, cancellation and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.

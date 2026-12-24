@@ -15,17 +15,16 @@ class SmartRoutingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if not settings.URL_NORMALIZATION_ENABLED:
             return await call_next(request)
-        logger.debug(f"request: {request}")
         original_path = str(request.url.path)
+        if original_path in {"/", "/auth", "/logout", "/keys", "/logs", "/config"} or original_path.startswith("/api/"):
+            return await call_next(request)
         method = request.method
         
         # 尝试修复URL
         fixed_path, fix_info = self.fix_request_url(original_path, method, request)
 
         if fixed_path != original_path:
-            logger.info(f"URL fixed: {method} {original_path} → {fixed_path}")
-            if fix_info:
-                logger.debug(f"Fix details: {fix_info}")
+            logger.info("Normalized gateway route for %s request", method)
 
             # 重写请求路径
             request.scope["path"] = fixed_path

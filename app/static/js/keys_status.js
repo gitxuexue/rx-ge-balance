@@ -51,7 +51,7 @@ async function fetchAPI(url, options = {}) {
         );
       }
       // If response is ok but not JSON, maybe return raw text or handle differently
-      console.warn("Response was not JSON for URL:", url);
+      console.warn("Expected JSON response");
       // Consider returning text or null based on expected non-JSON success cases
       return await response.text(); // Example: return text for non-JSON success
     }
@@ -71,10 +71,7 @@ async function fetchAPI(url, options = {}) {
     console.error(
       "API Call Failed:",
       error.message,
-      "URL:",
-      url,
-      "Options:",
-      options
+      "Request failed"
     );
     // Re-throw the error so the calling function knows the operation failed
     // Add more context if possible
@@ -236,8 +233,10 @@ async function verifyKey(key, button) {
     button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 验证中';
 
     try {
-      const data = await fetchAPI(`/gemini/v1beta/verify-key/${key}`, {
+      const data = await fetchAPI("/gemini/v1beta/verify-key", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
       });
 
       // 根据验证结果更新UI并显示模态提示框
@@ -288,8 +287,10 @@ async function resetKeyFailCount(key, button) {
     const originalHtml = button.innerHTML;
     button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 重置中';
 
-    const data = await fetchAPI(`/gemini/v1beta/reset-fail-count/${key}`, {
+    const data = await fetchAPI("/gemini/v1beta/reset-fail-count", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
     });
 
     // 根据重置结果更新UI
@@ -688,8 +689,10 @@ async function executeResetAll(type) {
     updateProgress(i, keysToReset.length, `正在重置: ${keyDisplay}`);
 
     try {
-      const data = await fetchAPI(`/gemini/v1beta/reset-fail-count/${key}`, {
+      const data = await fetchAPI("/gemini/v1beta/reset-fail-count", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
       });
       if (data.success) {
         successCount++;
@@ -976,7 +979,7 @@ function initializeGlobalBatchVerificationHandlers() {
     }
 
     const batchSizeInput = document.getElementById("batchSize");
-    const batchSize = parseInt(batchSizeInput.value, 10) || 10;
+    const batchSize = Math.max(1, Math.min(100, parseInt(batchSizeInput.value, 10) || 10));
 
     showProgressModal(`批量验证 ${keysToVerify.length} 个密钥`);
 
@@ -2537,7 +2540,7 @@ async function executeVerifyAllKeys(allKeys) {
   
   // 获取批次大小
   const batchSizeInput = document.getElementById("batchSize");
-  const batchSize = parseInt(batchSizeInput.value, 10) || 10;
+  const batchSize = Math.max(1, Math.min(100, parseInt(batchSizeInput.value, 10) || 10));
   
   // 开始批量验证
   showProgressModal(`批量验证所有 ${allKeys.length} 个密钥`);
