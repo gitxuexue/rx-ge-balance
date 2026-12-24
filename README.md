@@ -8,6 +8,10 @@
 
 This is the independent `rx-flight-deck` branch of the noncommercial [Gemini Balance](https://github.com/snailyp/gemini-balance) derivative, retaining upstream attribution and [CC BY-NC 4.0](LICENSE). The interactive demo uses synthetic events, not live requests. The upstream gateway's production hardening is still in progress; the original documentation below is retained for reference.
 
+![Actual offline simulator screenshot — synthetic scenario, no provider call.](files/rx-flight-deck-preview-en.png)
+
+*Actual offline simulator screenshot — synthetic scenario, no provider call.*
+
 ---
 
 
