@@ -13,7 +13,7 @@ RX Balance 是面向 Gemini 与 OpenAI 兼容应用的本地优先、非商业�
 ## 30 秒体验
 
 ```sh
-git clone --branch rx-flight-deck https://github.com/gitxuexue/rx-ge-balance.git
+git clone https://github.com/gitxuexue/rx-ge-balance.git
 cd rx-ge-balance
 python flightdeck.py
 ```

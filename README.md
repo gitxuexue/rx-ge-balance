@@ -13,7 +13,7 @@ A local-first, noncommercial gateway experiment for Gemini and OpenAI-compatible
 ## Try it in 30 seconds
 
 ```sh
-git clone --branch rx-flight-deck https://github.com/gitxuexue/rx-ge-balance.git
+git clone https://github.com/gitxuexue/rx-ge-balance.git
 cd rx-ge-balance
 python flightdeck.py
 ```
