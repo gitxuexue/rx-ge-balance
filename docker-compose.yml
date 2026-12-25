@@ -1,12 +1,13 @@
 volumes:
   mysql_data:
 services:
-  gemini-balance:
-    image: ghcr.io/snailyp/gemini-balance:latest
-    container_name: gemini-balance
+  rx-balance:
+    build: .
+    image: rx-balance:dev
+    container_name: rx-balance
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env
     depends_on:
@@ -20,10 +21,10 @@ services:
       start_period: 10s
   mysql:
     image: mysql:8
-    container_name: gemini-balance-mysql
+    container_name: rx-balance-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: your_root_password
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
@@ -39,7 +40,7 @@ services:
       start_period: 30s # 容器启动后等待30秒再开始第一次健康检查
   # adminer:
   #   image: adminer:latest
-  #   container_name: gemini-balance-adminer
+  #   container_name: rx-balance-adminer
   #   restart: unless-stopped
   #   ports:
   #     - "8080:8080"

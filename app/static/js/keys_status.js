@@ -80,29 +80,6 @@ async function fetchAPI(url, options = {}) {
 }
 
 // 添加统计项动画效果
-function initStatItemAnimations() {
-  const statItems = document.querySelectorAll(".stat-item");
-  statItems.forEach((item) => {
-    item.addEventListener("mouseenter", () => {
-      item.style.transform = "scale(1.05)";
-      const icon = item.querySelector(".stat-icon");
-      if (icon) {
-        icon.style.opacity = "0.2";
-        icon.style.transform = "scale(1.1) rotate(0deg)";
-      }
-    });
-
-    item.addEventListener("mouseleave", () => {
-      item.style.transform = "";
-      const icon = item.querySelector(".stat-icon");
-      if (icon) {
-        icon.style.opacity = "";
-        icon.style.transform = "";
-      }
-    });
-  });
-}
-
 // 获取指定类型区域内选中的密钥
 function getSelectedKeys(type) {
   let selectorRoot;
@@ -859,50 +836,6 @@ function filterValidKeys() {
 }
 
 // --- Initialization Helper Functions ---
-function initializePageAnimationsAndEffects() {
-  initStatItemAnimations(); // Already an external function
-
-  const animateCounters = () => {
-    const statValues = document.querySelectorAll(".stat-value");
-    statValues.forEach((valueElement) => {
-      const finalValue = parseInt(valueElement.textContent, 10);
-      if (!isNaN(finalValue)) {
-        if (!valueElement.dataset.originalValue) {
-          valueElement.dataset.originalValue = valueElement.textContent;
-        }
-        let startValue = 0;
-        const duration = 1500;
-        const startTime = performance.now();
-        const updateCounter = (currentTime) => {
-          const elapsedTime = currentTime - startTime;
-          if (elapsedTime < duration) {
-            const progress = elapsedTime / duration;
-            const easeOutValue = 1 - Math.pow(1 - progress, 3);
-            const currentValue = Math.floor(easeOutValue * finalValue);
-            valueElement.textContent = currentValue;
-            requestAnimationFrame(updateCounter);
-          } else {
-            valueElement.textContent = valueElement.dataset.originalValue;
-          }
-        };
-        requestAnimationFrame(updateCounter);
-      }
-    });
-  };
-  setTimeout(animateCounters, 300);
-
-  document.querySelectorAll(".stats-card").forEach((card) => {
-    card.addEventListener("mouseenter", () => {
-      card.classList.add("shadow-lg");
-      card.style.transform = "translateY(-2px)";
-    });
-    card.addEventListener("mouseleave", () => {
-      card.classList.remove("shadow-lg");
-      card.style.transform = "";
-    });
-  });
-}
-
 function initializeSectionToggleListeners() {
   document.querySelectorAll(".stats-card-header").forEach((header) => {
     if (header.querySelector(".toggle-icon")) {
@@ -1390,21 +1323,6 @@ function initializeKeyPaginationAndSearch() {
     fetchAndDisplayKeys('invalid');
 }
 
-function registerServiceWorker() {
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker
-        .register("/static/service-worker.js")
-        .then((registration) => {
-          console.log("ServiceWorker注册成功:", registration.scope);
-        })
-        .catch((error) => {
-          console.log("ServiceWorker注册失败:", error);
-        });
-    });
-  }
-}
-
 // 初始化下拉菜单
 function initializeDropdownMenu() {
   // 阻止下拉菜单按钮的点击事件冒泡
@@ -1426,6 +1344,7 @@ function initializeDropdownMenu() {
 
 // --- Chart: API success/failure over time ---
 let apiStatsChart = null;
+let chartRequestEpoch = 0;
 
 function buildChartConfig(labels, successData, failureData) {
   return {
@@ -1436,8 +1355,8 @@ function buildChartConfig(labels, successData, failureData) {
         {
           label: '成功',
           data: successData,
-          borderColor: 'rgba(16,185,129,1)', // emerald-500
-          backgroundColor: 'rgba(16,185,129,0.15)',
+          borderColor: 'rgba(24,118,110,1)', // emerald-500
+          backgroundColor: 'rgba(24,118,110,0.12)',
           tension: 0.3,
           fill: true,
           pointRadius: 2,
@@ -1445,8 +1364,8 @@ function buildChartConfig(labels, successData, failureData) {
         {
           label: '失败',
           data: failureData,
-          borderColor: 'rgba(239,68,68,1)', // red-500
-          backgroundColor: 'rgba(239,68,68,0.15)',
+          borderColor: 'rgba(192,64,78,1)', // red-500
+          backgroundColor: 'rgba(192,64,78,0.10)',
           tension: 0.3,
           fill: true,
           pointRadius: 2,
@@ -1532,17 +1451,26 @@ function bucketizeDetails(period, details) {
 
 async function renderApiChart(period) {
   const canvas = document.getElementById('apiStatsChart');
-  if (!canvas || typeof Chart === 'undefined') return;
+  const status = document.getElementById('chartStatus');
+  if (!canvas || !status) return;
+  const epoch = ++chartRequestEpoch;
+  status.hidden = true;
+  if (typeof Chart === 'undefined') {status.textContent = '图表组件不可用'; status.hidden = false; return;}
   try {
     const details = await fetchPeriodDetails(period);
+    if (epoch !== chartRequestEpoch) return;
     const { labels, successData, failureData } = bucketizeDetails(period, details || []);
     const cfg = buildChartConfig(labels, successData, failureData);
     if (apiStatsChart) {
       apiStatsChart.destroy();
     }
     apiStatsChart = new Chart(canvas.getContext('2d'), cfg);
+    if (!labels.length) {status.textContent = '此时段暂无调用记录'; status.hidden = false;}
   } catch (e) {
-    console.error('Failed to render chart:', e);
+    if (epoch !== chartRequestEpoch) return;
+    if (apiStatsChart) {apiStatsChart.destroy(); apiStatsChart = null;}
+    status.textContent = '调用趋势暂不可用，请刷新重试';
+    status.hidden = false;
   }
 }
 
@@ -1613,6 +1541,7 @@ function initChartControls() {
   const setActive = (activeBtn) => {
     [btn1h, btn8h, btn24h].forEach(btn => {
       if (!btn) return;
+      btn.setAttribute('aria-pressed', String(btn === activeBtn));
       if (btn === activeBtn) {
         btn.classList.remove('bg-gray-200');
         btn.classList.add('bg-primary-600','text-white');
@@ -1641,6 +1570,7 @@ function initAttentionKeysControls() {
   const setActive = (activeBtn) => {
     [btn429, btn403, btn400].forEach(btn => {
       if (!btn) return;
+      btn.setAttribute('aria-pressed', String(btn === activeBtn));
       if (btn === activeBtn) {
         btn.classList.remove('bg-gray-200');
         btn.classList.add('bg-primary-600','text-white');
@@ -1681,13 +1611,13 @@ function initAttentionKeysControls() {
 
 // 初始化
 document.addEventListener("DOMContentLoaded", () => {
-  initializePageAnimationsAndEffects();
+
   initializeSectionToggleListeners();
   initializeKeyFilterControls();
   initializeGlobalBatchVerificationHandlers();
   initializeKeySelectionListeners();
   initializeKeyPaginationAndSearch(); // This will also handle initial display
-  registerServiceWorker();
+
   initializeDropdownMenu(); // 初始化下拉菜单
   initChartControls(); // 初始化图表与时间区间切换
   initAttentionKeysControls(); // 初始化值得注意的Key错误码切换
@@ -2267,6 +2197,7 @@ window.showKeyUsageDetails = async function (key) {
   const setActive = (activeBtn) => {
     [btn1h, btn8h, btn24h].forEach((btn) => {
       if (!btn) return;
+      btn.setAttribute('aria-pressed', String(btn === activeBtn));
       if (btn === activeBtn) {
         btn.classList.remove('bg-gray-200');
         btn.classList.add('bg-primary-600','text-white');

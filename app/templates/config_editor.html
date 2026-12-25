@@ -1,4 +1,4 @@
-{% extends "base.html" %} {% block title %}配置编辑器 - Gemini Balance{%
+{% extends "base.html" %} {% block title %}配置编辑器 - RX Balance{%
 endblock %} {% block head_extra_styles %}
 <style>
   /* config_editor.html specific styles */
@@ -388,65 +388,6 @@ endblock %} {% block head_extra_styles %}
     color: #3b82f6 !important; /* blue-500 */
   }
 
-  /* Update tab button active state - 增强选中态样式，提高优先级 */
-  button.tab-btn.active {
-    background-color: #3b82f6 !important; /* blue-500 */
-    color: #ffffff !important; /* 确保白色文字 */
-    box-shadow: 0 4px 12px -2px rgba(59, 130, 246, 0.4),
-      0 2px 6px -1px rgba(59, 130, 246, 0.2) !important; /* 蓝色阴影 */
-    transform: translateY(-2px) !important; /* 更明显的上移效果 */
-    border: 2px solid #2563eb !important; /* blue-600 边框 */
-    font-weight: 600 !important; /* 加粗字体 */
-  }
-
-  /* Ensure inactive tabs have proper styling - 增强未选中态样式，提高优先级 */
-  button.tab-btn:not(.active) {
-    background-color: #f8fafc !important; /* slate-50 更浅的背景 */
-    color: #64748b !important; /* slate-500 更明显的灰色文字 */
-    border: 2px solid #e2e8f0 !important; /* slate-200 边框 */
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important; /* 轻微阴影 */
-    font-weight: 500 !important; /* 中等字体粗细 */
-  }
-
-  button.tab-btn:not(.active):hover {
-    background-color: #f1f5f9 !important; /* slate-100 */
-    color: #475569 !important; /* slate-600 更深的文字颜色 */
-    transform: translateY(-1px) !important;
-    border-color: #cbd5e1 !important; /* slate-300 */
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
-  }
-
-  /* Add transition for smooth state changes - 提高优先级 */
-  button.tab-btn {
-    transition: all 0.2s ease-in-out !important;
-    cursor: pointer !important;
-    /* 确保基础样式不被Tailwind覆盖 */
-    padding: 0.5rem 1.25rem !important; /* px-5 py-2 */
-    border-radius: 9999px !important; /* rounded-full */
-    font-size: 0.875rem !important; /* text-sm */
-    font-weight: 500 !important; /* font-medium */
-  }
-
-  /* 额外的高优先级规则确保样式生效 */
-  .flex.justify-center.mb-6.flex-wrap.gap-2 button.tab-btn.active {
-    background-color: #3b82f6 !important;
-    color: #ffffff !important;
-    border: 2px solid #2563eb !important;
-    box-shadow: 0 4px 12px -2px rgba(59, 130, 246, 0.4),
-      0 2px 6px -1px rgba(59, 130, 246, 0.2) !important;
-    transform: translateY(-2px) !important;
-    font-weight: 600 !important;
-  }
-
-  .flex.justify-center.mb-6.flex-wrap.gap-2 button.tab-btn:not(.active) {
-    background-color: #f8fafc !important;
-    color: #64748b !important;
-    border: 2px solid #e2e8f0 !important;
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-    font-weight: 500 !important;
-    transform: none !important;
-  }
-
   /* Fix all modal backgrounds - comprehensive override */
   .modal .w-full[style*="background-color: rgba(70, 50, 150"],
   .modal .w-full.max-w-lg[style*="background-color: rgba(70, 50, 150"],
@@ -789,9 +730,9 @@ endblock %} {% block head_extra_styles %}
   }
 </style>
 {% endblock %} {% block content %}
-<div class="container max-w-6xl mx-auto px-4">
+<div class="rx-page">
   <div
-    class="rounded-2xl shadow-xl p-6 md:p-8"
+    class="rx-page-frame"
     style="
       background-color: rgba(255, 255, 255, 0.95);
       backdrop-filter: blur(10px);
@@ -807,135 +748,47 @@ endblock %} {% block head_extra_styles %}
       <i class="fas fa-sync-alt"></i>
     </button>
 
-    <h1 class="text-3xl font-extrabold text-center text-gray-800 mb-4">
-      <img
-        src="{{ static_url('icons/logo.png') }}"
-        alt="Gemini Balance Logo"
-        class="h-9 inline-block align-middle mr-2"
-      />
-      Gemini Balance - 配置编辑
-    </h1>
-
-    <!-- Navigation Tabs -->
-    <div
-      class="nav-buttons-container flex justify-center mb-8 overflow-x-auto gap-2"
-    >
-      <a
-        href="/config"
-        class="main-nav-btn whitespace-nowrap flex items-center justify-center gap-2 px-6 py-3 font-medium rounded-lg shadow-md hover:shadow-lg transition-all duration-200"
-        style="background-color: #3b82f6 !important; color: #ffffff !important"
-      >
-        <i class="fas fa-cog"></i> 配置编辑
-      </a>
-      <a
-        href="/keys"
-        class="nav-link whitespace-nowrap flex items-center justify-center gap-2 px-6 py-3 font-medium rounded-lg text-gray-700 hover:text-gray-900 transition-all duration-200"
-        style="background-color: rgba(229, 231, 235, 0.8)"
-      >
-        <i class="fas fa-tachometer-alt"></i> 监控面板
-      </a>
-      <a
-        href="/logs"
-        class="nav-link whitespace-nowrap flex items-center justify-center gap-2 px-6 py-3 font-medium rounded-lg text-gray-700 hover:text-gray-900 transition-all duration-200"
-        style="background-color: rgba(229, 231, 235, 0.8)"
-      >
-        <i class="fas fa-exclamation-triangle"></i> 错误日志
-      </a>
-    </div>
+    <header class="rx-page-heading">
+      <div class="rx-kicker">CONFIGURATION</div>
+      <h1>网关配置</h1>
+      <p>分区配置模型、凭据和运行参数，更新只在保存后生效。</p>
+    </header>
 
     <!-- Config Tabs -->
     <div class="flex justify-center mb-6 flex-wrap gap-2">
       <button
         class="tab-btn active px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="api"
-        style="
-          background-color: #3b82f6 !important;
-          color: #ffffff !important;
-          border: 2px solid #2563eb !important;
-          box-shadow: 0 4px 12px -2px rgba(59, 130, 246, 0.4),
-            0 2px 6px -1px rgba(59, 130, 246, 0.2) !important;
-          transform: translateY(-2px) !important;
-          font-weight: 600 !important;
-        "
-      >
+        data-tab="api" aria-pressed="true">
         API配置
       </button>
       <button
         class="tab-btn px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="model"
-        style="
-          background-color: #f8fafc !important;
-          color: #64748b !important;
-          border: 2px solid #e2e8f0 !important;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-          font-weight: 500 !important;
-        "
-      >
+        data-tab="model" aria-pressed="false">
         模型配置
       </button>
       <button
         class="tab-btn px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="tts"
-        style="
-          background-color: #f8fafc !important;
-          color: #64748b !important;
-          border: 2px solid #e2e8f0 !important;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-          font-weight: 500 !important;
-        "
-      >
+        data-tab="tts" aria-pressed="false">
         TTS 配置
       </button>
       <button
         class="tab-btn px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="image"
-        style="
-          background-color: #f8fafc !important;
-          color: #64748b !important;
-          border: 2px solid #e2e8f0 !important;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-          font-weight: 500 !important;
-        "
-      >
+        data-tab="image" aria-pressed="false">
         图像生成
       </button>
       <button
         class="tab-btn px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="stream"
-        style="
-          background-color: #f8fafc !important;
-          color: #64748b !important;
-          border: 2px solid #e2e8f0 !important;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-          font-weight: 500 !important;
-        "
-      >
+        data-tab="stream" aria-pressed="false">
         流式输出
       </button>
       <button
         class="tab-btn px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="scheduler"
-        style="
-          background-color: #f8fafc !important;
-          color: #64748b !important;
-          border: 2px solid #e2e8f0 !important;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-          font-weight: 500 !important;
-        "
-      >
+        data-tab="scheduler" aria-pressed="false">
         定时任务
       </button>
       <button
         class="tab-btn px-5 py-2 rounded-full font-medium text-sm transition-all duration-200"
-        data-tab="logging"
-        style="
-          background-color: #f8fafc !important;
-          color: #64748b !important;
-          border: 2px solid #e2e8f0 !important;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important;
-          font-weight: 500 !important;
-        "
-      >
+        data-tab="logging" aria-pressed="false">
         日志配置
       </button>
     </div>
@@ -2347,14 +2200,7 @@ endblock %} {% block head_extra_styles %}
 </div>
 
 <!-- Scroll buttons are now in base.html -->
-<div class="scroll-buttons">
-  <button class="scroll-button" onclick="scrollToTop()" title="回到顶部">
-    <i class="fas fa-chevron-up"></i>
-  </button>
-  <button class="scroll-button" onclick="scrollToBottom()" title="滚动到底部">
-    <i class="fas fa-chevron-down"></i>
-  </button>
-</div>
+
 
 <!-- Notification component is now in base.html -->
 <div id="notification" class="notification"></div>

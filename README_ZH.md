@@ -1,5 +1,7 @@
 # RX Balance · 网关飞行台
 
+<img src="app/static/icons/rx-mark.svg" width="68" height="68" alt="RX Balance" />
+
 **在部署之前，看懂每一次 API 请求会发生什么。**
 
 [English](README.md) · [飞行台使用说明](README-FLIGHT-DECK.md) · [许可证](LICENSE)
@@ -19,6 +21,29 @@ python flightdeck.py
 打开 **http://127.0.0.1:8766**。只需 Python 3.11+，不需要安装依赖、注册账号或填写 API 密钥。中英文一键切换，体验正常响应、429 限流、503 服务不可用、认证失败、流式中断五种场景。
 
 飞行台采用可重复的**模拟事件**，不是实际供应商请求数据。它既是网关的演练环境，也是理解异常行为的入口。
+
+## 真实网关管理台
+
+![RX Balance 管理台，合成调用和趋势数据](files/rx-console-desktop.png)
+
+*以上为真实管理模板运行截图，数据为合成测试记录。[登录页](files/rx-console-login.png) · [移动端](files/rx-console-mobile.png) · [诊断日志](files/rx-console-diagnostics.png) · [网关配置](files/rx-console-config.png)。*
+
+管理台采用独立的 RX 品牌、响应式导航、调用趋势、凭据状态、诊断日志与分组配置。图表与图标本地加载，默认系统字体，不依赖第三方 CDN。当前为开发预览 `0.1.0.dev1`。
+
+真实网关仅建议本机开发体验。使用独立虚拟环境、全新 SQLite 数据库，分别生成强随机管理员令牌与客户端令牌，未配置供应商凭据时保持空列表：
+
+```sh
+python -m venv .venv
+# 根据操作系统激活新的虚拟环境
+pip install -r requirements.txt
+cp .env.example .env
+# 编辑 .env: DATABASE_TYPE=sqlite, SQLITE_DATABASE=rx-local.db
+# AUTH_TOKEN 和 ALLOWED_TOKENS（JSON 数组）必须独立
+# API_KEYS=[]、VERTEX_API_KEYS=[] 可在无供应商凭据时启动
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+打开 `http://127.0.0.1:8000` 登录管理台，后续再按实际授权配置供应商。不自动提交模型请求。MySQL Compose 改为由本 checkout 本地构建，不再使用上游镜像；需自行配置数据库口令。完整应用启动、全新 SQLite、管理登录退出以及空凭据池 503 已在禁止联网环境中实际验证。真实 MySQL 与供应商端到端仍待验收。
 
 ## 我们的特色
 
@@ -65,6 +90,8 @@ FastAPI、HTTPX、python-multipart 支撑轻量回归；安装 SQLAlchemy、data
 ```sh
 python -m unittest discover -s tests -q
 ```
+
+可选真实 Chromium 管理台回归：安装 Playwright，使用其 Chromium 或设置 `RX_CHROME_PATH`，运行 `PYTHONPATH=. python tests/manual/rx_console_browser.py`。仅使用合成数据，不访问外部网络。安装网关依赖后还可运行 `python tests/manual/rx_gateway_smoke.py`，以独立临时 SQLite 和禁止联网环境验证完整应用启动。
 
 离线飞行台可以单独体验。真实网关仍在开发中，其余外部 URL 路径、历史及供应商密钥存储、真实供应商/SDK 集成、端到端断连及完整协议兼容性是正式发布前的重点。详见[飞行台说明](README-FLIGHT-DECK.md)。
 

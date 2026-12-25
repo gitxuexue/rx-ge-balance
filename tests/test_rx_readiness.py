@@ -58,11 +58,12 @@ class ReadinessContract(unittest.TestCase):
         self.assertFalse(app.state.ready)
         scope["_start_scheduler"].assert_not_called()
 
-    def test_optional_update_and_scheduler_degraded_are_explicit(self):
+    def test_startup_never_contacts_update_service_and_scheduler_degraded_is_explicit(self):
         optional = AsyncMock(side_effect=OSError("synthetic provider error"))
-        app, _ = self.setup_app(optional=optional, scheduler=False)
+        app, scope = self.setup_app(optional=optional, scheduler=False)
         with TestClient(app) as client:
             self.assertEqual({"status":"healthy","ready":True,"scheduler":"degraded"}, client.get("/health").json())
+        scope["_perform_update_check"].assert_not_called()
 
 
 if __name__ == "__main__":

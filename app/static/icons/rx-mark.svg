@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="RX Balance">
+  <rect width="128" height="128" rx="30" fill="#101f2d"/>
+  <path d="M25 91V37h27c13 0 21 7 21 18S65 73 52 73H40l23 18" fill="none" stroke="#e5f1f4" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m80 41 24 46m0-46L80 87" stroke="#70e5d5" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="105" cy="25" r="5" fill="#ffca79"/>
+</svg>

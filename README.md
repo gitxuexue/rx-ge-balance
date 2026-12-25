@@ -1,5 +1,7 @@
 # RX Balance
 
+<img src="app/static/icons/rx-mark.svg" width="68" height="68" alt="RX Balance" />
+
 **Gemini Gateway Flight Deck — make API behavior visible before you deploy.**
 
 [中文](README_ZH.md) · [Flight Deck guide](README-FLIGHT-DECK.md) · [License](LICENSE)
@@ -19,6 +21,29 @@ python flightdeck.py
 Open **http://127.0.0.1:8766**. Python 3.11+ is enough; no dependencies, account, API key or model request. Switch between English and Chinese and explore five scenarios: normal response, 429 rate limit, 503 unavailable, authentication failure and interrupted stream.
 
 The Flight Deck shows **synthetic**, repeatable events rather than real provider traffic. It is a learning and diagnostic surface, not a live dashboard.
+
+## Gateway console
+
+![RX Balance console with illustrative request counts and trend chart](files/rx-console-desktop.png)
+
+*Actual management template, populated with synthetic test data. [Sign-in](files/rx-console-login.png) · [Mobile](files/rx-console-mobile.png) · [Diagnostics](files/rx-console-diagnostics.png) · [Configuration](files/rx-console-config.png).*
+
+The management console has its own RX identity, a responsive navigation rail, request trends, credential status, metadata-only diagnostics and grouped configuration. Chart and icon assets are bundled locally; system fonts require no CDN. Development preview `0.1.0.dev1`.
+
+To try the real gateway locally (development only), use an isolated virtual environment and a new SQLite database. Set separate random administrator and client tokens, keep provider pools empty until you explicitly configure your own authorized credentials, then run:
+
+```sh
+python -m venv .venv
+# Activate the new virtual environment for your shell.
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env: DATABASE_TYPE=sqlite, SQLITE_DATABASE=rx-local.db,
+# AUTH_TOKEN and ALLOWED_TOKENS (JSON array) must be different,
+# API_KEYS=[] and VERTEX_API_KEYS=[] for a provider-free startup.
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Open `http://127.0.0.1:8000` for admin sign-in. No upstream model should be called until you explicitly send an authorized request. For MySQL, the Compose definition builds this checkout locally (not an upstream image); supply your own database credentials. A full application startup, new SQLite database, management login, logout and empty-pool 503 have been tested with network access blocked. MySQL and real provider routes have not yet been end-to-end validated.
 
 ## What makes RX Balance different?
 
@@ -65,6 +90,8 @@ Local targeted tests with FastAPI, HTTPX and python-multipart. SQLAlchemy, datab
 ```sh
 python -m unittest discover -s tests -q
 ```
+
+Optional real Chromium console regression: install Playwright, use its Chromium or set `RX_CHROME_PATH`, and run `PYTHONPATH=. python tests/manual/rx_console_browser.py`. Synthetic data only; no external requests. Once the gateway dependencies are installed, `python tests/manual/rx_gateway_smoke.py` verifies the actual application using a disposable SQLite database and blocked networking.
 
 The gateway is under active development. Remaining outbound URL paths, legacy and provider-secret storage, actual provider/SDK integration, end-to-end disconnect behavior and full protocol compatibility remain release gates. The simulator can be used independently today. See the [current Flight Deck scope](README-FLIGHT-DECK.md) for what is implemented and what remains.
 

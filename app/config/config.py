@@ -130,8 +130,8 @@ class Settings(BaseSettings):
     TIMEZONE: str = "Asia/Shanghai"  # 默认时区
 
     # github
-    GITHUB_REPO_OWNER: str = "snailyp"
-    GITHUB_REPO_NAME: str = "gemini-balance"
+    GITHUB_REPO_OWNER: str = "gitxuexue"
+    GITHUB_REPO_NAME: str = "rx-ge-balance"
 
     # 日志配置
     LOG_LEVEL: str = "INFO"

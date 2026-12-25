@@ -75,7 +75,7 @@ async def check_for_updates() -> Tuple[bool, Optional[str], Optional[str]]:
                 return False, None, None
 
     except httpx.HTTPStatusError as e:
-        logger.error(f"检查更新时发生 HTTP 错误: {e.response.status_code} - {e.response.text}")
+        logger.error("Update discovery HTTP status: %s", e.response.status_code)
         # 避免向用户显示详细的错误文本
         error_msg = f"获取更新信息失败 (HTTP {e.response.status_code})。"
         if e.response.status_code == 404:
@@ -84,7 +84,7 @@ async def check_for_updates() -> Tuple[bool, Optional[str], Optional[str]]:
              error_msg += " API 速率限制或权限问题。"
         return False, None, error_msg
     except httpx.RequestError as e:
-        logger.error(f"检查更新时发生网络错误: {e}")
+        logger.error("Update discovery network error")
         return False, None, "更新检查期间发生网络错误。"
     except version.InvalidVersion:
         latest_v_str_for_log = latest_v_str if 'latest_v_str' in locals() else 'N/A'

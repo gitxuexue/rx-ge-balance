@@ -1,4 +1,4 @@
-{% extends "base.html" %} {% block title %}API密钥状态 - Gemini Balance{%
+{% extends "base.html" %} {% block title %}API密钥状态 - RX Balance{%
 endblock %} {% block head_extra_styles %}
 <style>
   /* keys_status.html specific styles */
@@ -1135,13 +1135,13 @@ endblock %} {% block head_extra_styles %}
 </style>
 {% endblock %} {% block head_extra_scripts %}
 <!-- Chart.js for time-series chart -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+<script src="{{ static_url('vendor/chartjs/chart.umd.js') }}" defer></script>
 <!-- Load page script with defer to guarantee DOM is ready and keep execution order -->
 <script src="/static/js/keys_status.js" defer></script>
 {% endblock %} {% block content %}
-<div class="container max-w-6xl mx-auto px-4">
+<div class="rx-page">
   <!-- Increased max-width -->
-  <div class="glass-card rounded-2xl shadow-xl p-6 md:p-8">
+  <div class="rx-page-frame">
     <div class="absolute top-6 right-6 flex items-center gap-3">
       <!-- 手动刷新按钮 -->
       <button
@@ -1175,44 +1175,14 @@ endblock %} {% block head_extra_styles %}
       </div>
     </div>
 
-    <h1
-      class="text-3xl font-extrabold text-center text-gray-800 mb-4"
-    >
-      <img
-        src="/static/icons/logo.png"
-        alt="Gemini Balance Logo"
-        class="h-9 inline-block align-middle mr-2"
-      />
-      Gemini Balance - 监控面板
-    </h1>
-
-    <!-- Navigation Tabs -->
-    <div class="nav-buttons-container flex justify-center mb-8 overflow-x-auto gap-2">
-      <a
-        href="/config"
-        class="nav-link whitespace-nowrap flex items-center justify-center gap-2 px-6 py-3 font-medium rounded-lg text-gray-700 hover:text-gray-900 transition-all duration-200"
-        style="background-color: rgba(229, 231, 235, 0.8)"
-      >
-        <i class="fas fa-cog"></i> 配置编辑
-      </a>
-      <a
-        href="/keys"
-        class="main-nav-btn whitespace-nowrap flex items-center justify-center gap-2 px-6 py-3 font-medium rounded-lg shadow-md hover:shadow-lg transition-all duration-200"
-        style="background-color: #3b82f6 !important; color: #ffffff !important;"
-      >
-        <i class="fas fa-tachometer-alt"></i> 监控面板
-      </a>
-      <a
-        href="/logs"
-        class="nav-link whitespace-nowrap flex items-center justify-center gap-2 px-6 py-3 font-medium rounded-lg text-gray-700 hover:text-gray-900 transition-all duration-200"
-        style="background-color: rgba(229, 231, 235, 0.8)"
-      >
-        <i class="fas fa-exclamation-triangle"></i> 错误日志
-      </a>
-    </div>
+    <header class="rx-page-heading">
+      <div class="rx-kicker">OBSERVABILITY</div>
+      <h1>监控总览</h1>
+      <p>看清网关的调用状态、凭据可用性和近期异常。</p>
+    </header>
 
     <!-- 现代化统计面板 -->
-    <div class="stats-dashboard animate-fade-in" style="animation-delay: 0.1s">
+    <div class="stats-dashboard animate-fade-in" >
       <!-- 密钥统计卡片 -->
       <div class="stats-card">
         <div class="stats-card-header">
@@ -1300,7 +1270,7 @@ endblock %} {% block head_extra_styles %}
           </div>
         </div>
         <div class="p-4 chart-container">
-          <canvas id="apiStatsChart"></canvas>
+          <p id="chartStatus" class="rx-chart-status" role="status" hidden></p><canvas id="apiStatsChart" aria-label="成功和失败调用趋势" role="img"></canvas>
         </div>
       </div>
 
@@ -1697,14 +1667,7 @@ endblock %} {% block head_extra_styles %}
 </div>
 
 <!-- Scroll buttons are now in base.html -->
-<div class="scroll-buttons">
-  <button class="scroll-button" onclick="scrollToTop()" title="回到顶部">
-    <i class="fas fa-chevron-up"></i>
-  </button>
-  <button class="scroll-button" onclick="scrollToBottom()" title="滚动到底部">
-    <i class="fas fa-chevron-down"></i>
-  </button>
-</div>
+
 
 <!-- Notification component is now in base.html (use id="notification") -->
 <div id="notification" class="notification"></div>

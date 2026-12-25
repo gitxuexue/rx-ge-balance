@@ -690,7 +690,7 @@ async function initConfig() {
       !Array.isArray(config.API_KEYS) ||
       config.API_KEYS.length === 0
     ) {
-      config.API_KEYS = ["请在此处输入 API 密钥"];
+      config.API_KEYS = [""];
     }
 
     if (
@@ -706,7 +706,7 @@ async function initConfig() {
       !Array.isArray(config.IMAGE_MODELS) ||
       config.IMAGE_MODELS.length === 0
     ) {
-      config.IMAGE_MODELS = ["gemini-1.5-pro-latest"];
+      config.IMAGE_MODELS = [];
     }
 
     if (
@@ -714,7 +714,7 @@ async function initConfig() {
       !Array.isArray(config.SEARCH_MODELS) ||
       config.SEARCH_MODELS.length === 0
     ) {
-      config.SEARCH_MODELS = ["gemini-1.5-flash-latest"];
+      config.SEARCH_MODELS = [];
     }
 
     if (
@@ -722,7 +722,7 @@ async function initConfig() {
       !Array.isArray(config.FILTERED_MODELS) ||
       config.FILTERED_MODELS.length === 0
     ) {
-      config.FILTERED_MODELS = ["gemini-1.0-pro-latest"];
+      config.FILTERED_MODELS = [];
     }
     // --- 新增：处理 VERTEX_API_KEYS 默认值 ---
     if (!config.VERTEX_API_KEYS || !Array.isArray(config.VERTEX_API_KEYS)) {
@@ -1505,31 +1505,10 @@ function handleBulkDeleteVertexApiKeys() {
  * @param {string} tabId - The ID of the tab to switch to.
  */
 function switchTab(tabId) {
-  console.log(`Switching to tab: ${tabId}`);
-
-  // 定义选中态和未选中态的样式
-  const activeStyle =
-    "background-color: #3b82f6 !important; color: #ffffff !important; border: 2px solid #2563eb !important; box-shadow: 0 4px 12px -2px rgba(59, 130, 246, 0.4), 0 2px 6px -1px rgba(59, 130, 246, 0.2) !important; transform: translateY(-2px) !important; font-weight: 600 !important;";
-  const inactiveStyle =
-    "background-color: #f8fafc !important; color: #64748b !important; border: 2px solid #e2e8f0 !important; box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1) !important; font-weight: 500 !important; transform: none !important;";
-
-  // 更新标签按钮状态
-  const tabButtons = document.querySelectorAll(".tab-btn");
-  console.log(`Found ${tabButtons.length} tab buttons`);
-
-  tabButtons.forEach((button) => {
-    const buttonTabId = button.getAttribute("data-tab");
-    if (buttonTabId === tabId) {
-      // 激活状态：直接设置内联样式
-      button.classList.add("active");
-      button.setAttribute("style", activeStyle);
-      console.log(`Applied active style to button: ${buttonTabId}`);
-    } else {
-      // 非激活状态：直接设置内联样式
-      button.classList.remove("active");
-      button.setAttribute("style", inactiveStyle);
-      console.log(`Applied inactive style to button: ${buttonTabId}`);
-    }
+  document.querySelectorAll(".tab-btn").forEach(button => {
+    const selected = button.getAttribute("data-tab") === tabId;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
   });
 
   // 更新内容区域
@@ -1571,6 +1550,7 @@ function createArrayInput(key, value, isSensitive, modelId = null) {
   input.type = "text";
   input.name = `${key}[]`; // Used for form submission if not handled by JS
   input.value = value;
+  if (key === "API_KEYS" || key === "VERTEX_API_KEYS") input.placeholder = "输入供应商密钥";
   let inputClasses = `${ARRAY_INPUT_CLASS} flex-grow px-3 py-2 border-none rounded-l-md focus:outline-none form-input-themed`;
   if (isSensitive) {
     inputClasses += ` ${SENSITIVE_INPUT_CLASS}`;
